@@ -76,19 +76,20 @@ export class Scenes {
     return { k: best ?? k, cut: best != null };
   }
 
-  click(e) { if (this.data && !this.busy) this.h.go(this.pick(e).k); }
+  // every move from the strip stops on the frame (the operator is looking for an exact frame)
+  click(e) { if (this.data && !this.busy) this.h.go(this.pick(e).k, "pause"); }
 
   step(dir) {   // Ctrl+← / Ctrl+→ from the cue (or the on-air frame)
     const cur = this.h.cue() ?? this.h.pos() ?? 0, cuts = this.cuts();
     const k = dir > 0 ? cuts.find(c => c > cur) : cuts.filter(c => c < cur).pop();
     if (k == null) return toast(dir > 0 ? "다음 컷이 없습니다" : "이전 컷이 없습니다");
-    this.h.go(k);
+    this.h.go(k, "pause");
   }
 
   jump(n, off = 0) {   // 1-9, Shift = the frame before the cut (last frame of the previous shot)
     const k = this.cuts()[n - 1];
     if (k == null) return toast(`컷 ${n}번이 없습니다 (컷 ${this.cuts().length}개)`);
-    this.h.go(k + off);
+    this.h.go(k + off, "pause");
   }
 
   hover(e) {
