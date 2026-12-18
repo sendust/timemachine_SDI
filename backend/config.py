@@ -19,9 +19,11 @@ DEFAULTS = {
     "osc": {"enabled": True, "host": "0.0.0.0", "listen_port": 8401, "send_port": 8402},
     "data_dir": "data",             # ui.json (mode, marks), schedules.json, sys_hist.json
     "storage": {
-        "root": "/mnt/raid0_old/timeshift",
-        "retention_hours": 3.0,     # recordings older than this are deleted (never ahead of the playhead)
-        "min_free_gb": 50,          # below this: delete down to max_delay + 10 min
+        "root": "/mnt/raid0_old/timeshift",   # recording path (one folder per session)
+        "retention_hours": 3.0,     # recordings older than this are deleted; 0 = no age limit
+        # free space to keep on the recording disk: below it the oldest recordings are deleted until it is
+        # free again (never what the playout still has to play, never the last 10 min)
+        "keep_free_gb": 900,
     },
     # channel plan: DeckLink device names as `ffmpeg -sources decklink` lists them
     "channels": {
@@ -82,6 +84,9 @@ def load() -> dict:
         user = json.loads(CONFIG_PATH.read_text())
     except FileNotFoundError:
         user = {}
+    st = user.get("storage") or {}
+    if "min_free_gb" in st and "keep_free_gb" not in st:   # old name
+        st["keep_free_gb"] = st["min_free_gb"]
     return _merge(DEFAULTS, user)
 
 

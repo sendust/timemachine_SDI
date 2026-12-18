@@ -49,6 +49,16 @@ Web UI: `http://<host>:8400/`. Previews need MediaMTX (RTSP :8554, WebRTC :8889)
   SEARCH allows scrubbing, jumps, marks, SCENE.
 - **Keys (SEARCH)**: ↑/↓ ±1 min, ←/→ ±10 s, J/L ±0.5 s, `,`/`.` ±1 frame, K or Space play/pause, Home LIVE,
   M mark, `/` SCENE, 1–9 cut, Ctrl+←/→ previous/next cut.
+- **Previews**: drag the bottom-right corner of INPUT / PGM to make it taller or wider (the other pane
+  shares the rest of the row); the size is kept per browser, double-click the pane title for the default.
+- **SCENE**: ✕ folds the strip away, SCENE (or `/`) opens it again. Cut jumps (1–9, Ctrl+←/→, click) pause on the frame.
+- **DISK** (system bar): free space also as recording hours, from the measured rate of the last minute
+  of segments (no recording yet: 45 GB/h for `intra`, 26 GB/h for `xdcam50`), and the time until automatic
+  deletion starts.
+- **Recording path and deletion** (`storage` in `timemachine.json`, tm-recorder restart to apply):
+  `root` = recording path; `keep_free_gb` (default 900) = free space to keep: below it the oldest recordings
+  are deleted first until it is free again; `retention_hours` (3) = age limit, 0 = none. Neither rule deletes
+  what the playout still has to play; the space rule also keeps the last 10 minutes.
 - **"준비 중"** (blue): a command waits for its frames (up to 1.5 s); it shows the state that follows (PLAY / PAUSE).
 - **Recording**: START records for `recorder.default_minutes` (120), +10 min extends, OPEN END removes the end;
   the remaining time blinks red in the last 5 minutes. **⏰ 예약**: daily / weekday schedules; STOP during a

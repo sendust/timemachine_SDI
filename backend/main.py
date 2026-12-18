@@ -132,8 +132,29 @@ def _block_dev(path: str) -> str | None:
         return None
 
 
+def _rec_rate_gbh(session: str | None) -> float | None:
+    """Recording rate in GB/hour from the newest closed segments of the session (VBR: measured, not
+    assumed). The last file is still being written and is left out."""
+    if not session:
+        return None
+    d = os.path.join(CFG["storage"]["root"], session)
+    try:
+        names = sorted(n for n in os.listdir(d) if n.startswith("seg_") and n.endswith(".ts"))[-61:-1]
+        sizes = [os.path.getsize(os.path.join(d, n)) for n in names]
+    except OSError:
+        return None
+    if len(sizes) < 5:
+        return None
+    return sum(sizes) / (len(sizes) * 1.001) * 3600 / 1e9
+
+
+# fallback before a session has 5 segments: typical rate of the configured codec
+_CODEC_GBH = {"intra": 45.0, "xdcam50": 26.0}
+
+
 async def poll_slow():
     proc = psutil.Process()
+    rate = {"gbh": None, "at": 0.0}
     dev, ios = _block_dev(CFG["storage"]["root"]), collections.deque()
     while True:
         S.recorder = await sock_call(RECORDER, "status", 1.0)
@@ -155,6 +176,18 @@ async def poll_slow():
             disk["read_mbs"] = round((io.read_bytes - p0.read_bytes) / dt / 1e6, 1)
             disk["write_mbs"] = round((io.write_bytes - p0.write_bytes) / dt / 1e6, 1)
             disk["busy"] = round(min(100, (io.busy_time - p0.busy_time) / (dt * 10)), 1) if hasattr(io, "busy_time") else None
+        if time.monotonic() - rate["at"] > 30:   # every 30 s (lists the session folder)
+            rate["at"] = time.monotonic()
+            g = await asyncio.to_thread(_rec_rate_gbh, S.recorder.get("session"))
+            rate["gbh"] = g if g else rate["gbh"]
+        gbh = rate["gbh"] or _CODEC_GBH.get(CFG["recorder"].get("codec", "intra"), 45.0)
+        if disk.get("free_gb") is not None:
+            disk["rec_gbh"] = round(gbh, 1)
+            disk["rec_gbh_measured"] = rate["gbh"] is not None
+            disk["hours_left"] = round(disk["free_gb"] / gbh, 1)   # until full if nothing were deleted
+            keep = float(CFG["storage"].get("keep_free_gb", 900))
+            disk["keep_free_gb"] = keep
+            disk["hours_to_purge"] = round(max(0.0, disk["free_gb"] - keep) / gbh, 1)   # until auto delete starts
         snap = SYS.snapshot
         vm = psutil.virtual_memory()
         S.sys = snap | {"cpu": snap.get("cpu_percent", 0), "mem": vm.percent, "mem_used": vm.total - vm.available,

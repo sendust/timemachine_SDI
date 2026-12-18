@@ -104,6 +104,7 @@ class Recorder:
         self.last_error = ""
         self.stderr = collections.deque(maxlen=200)
         self.disk = {"free_gb": 0.0, "total_gb": 0.0}
+        self._space_log = self._short_log = 0.0
         self.oldest = 0.0
         self.lock = asyncio.Lock()
 
@@ -302,40 +303,63 @@ class Recorder:
 
     async def _retention_once(self):
         st = shutil.disk_usage(self.root)
-        self.disk = {"free_gb": round(st.free / 1e9, 1), "total_gb": round(st.total / 1e9, 1)}
+        s = self.cfg["storage"]
+        keep = float(s.get("keep_free_gb", 900)) * 1e9
+        self.disk = {"free_gb": round(st.free / 1e9, 1), "total_gb": round(st.total / 1e9, 1),
+                     "keep_free_gb": round(keep / 1e9, 1)}
         now = time.time()
-        cutoff = now - self.cfg["storage"]["retention_hours"] * 3600
-        if st.free < self.cfg["storage"]["min_free_gb"] * 1e9:
-            cutoff = max(cutoff, now - (self.cfg["playout"]["max_delay"] + 600))
-            log.warning("disk low (%.1f GB free): deleting down to max_delay + 10 min", st.free / 1e9)
+        hours = float(s.get("retention_hours") or 0)
+        cutoff = now - hours * 3600 if hours > 0 else 0.0           # age rule
+        floor = now - 600                                           # space rule never takes the last 10 min
         # never delete what the playout is still going to play
         p = await sock_call(config.path(self.cfg["playout"]["socket"]), "status", 1.0)
         if p.get("ok") and p.get("src_time"):
             cutoff = min(cutoff, p["src_time"] - 60)
-        current = self.session
-        n, oldest = await asyncio.to_thread(self._delete_older, cutoff, current)
+            floor = min(floor, p["src_time"] - 60)
+        need = keep - st.free                                       # bytes to free for the space rule
+        if need > 0 and now - self._space_log > 60:
+            self._space_log = now
+            log.warning("disk: %.1f GB free < keep %.0f GB: deleting the oldest recordings",
+                        st.free / 1e9, keep / 1e9)
+        if keep >= st.total * 0.9 and now - self._space_log > 60:
+            self._space_log = now
+            log.warning("disk: keep_free_gb %.0f GB is %.0f%% of the disk: nearly every recording will be deleted",
+                        keep / 1e9, keep / st.total * 100)
+        n, freed, oldest, short = await asyncio.to_thread(self._delete_old, cutoff, need, floor, self.session)
         self.oldest = oldest
         if n:
-            log.info("retention: deleted %d segment(s) older than %s", n,
-                     time.strftime("%H:%M:%S", time.localtime(cutoff)))
+            log.info("retention: deleted %d segment(s), %.1f GB (%s)", n, freed / 1e9,
+                     "free space" if freed and need > 0 else
+                     "older than " + time.strftime("%H:%M:%S", time.localtime(cutoff)))
+        if short and now - self._short_log > 300:
+            self._short_log = now
+            log.warning("disk: still %.1f GB below keep_free_gb, the rest is protected "
+                        "(playhead / last 10 min)", (need - freed) / 1e9)
 
-    def _delete_older(self, cutoff: float, current: Path | None) -> tuple[int, float]:
-        n, oldest = 0, 0.0
+    def _delete_old(self, cutoff: float, need: float, floor: float,
+                    current: Path | None) -> tuple[int, int, float, bool]:
+        """Oldest first: a segment goes if it is older than cutoff (age), or while `need` bytes are still to
+        be freed and it is older than floor (space). Returns (count, bytes, oldest kept mtime, space short)."""
+        n, freed, oldest, short = 0, 0, 0.0, False
         for ses in sorted(p for p in self.root.iterdir() if p.is_dir() and (p / "session.json").exists()):
-            segs = sorted(ses.glob("seg_*.ts"))
-            for f in segs:
+            for f in sorted(ses.glob("seg_*.ts")):
                 try:
-                    mt = f.stat().st_mtime
+                    st = f.stat()
                 except OSError:
                     continue
-                if mt >= cutoff or n >= 3000:
-                    oldest = oldest or mt
+                space = freed < need and st.st_mtime < floor
+                if not (st.st_mtime < cutoff or space) or n >= 3000:
+                    oldest = st.st_mtime
+                    short = freed < need and n < 3000
                     break
                 f.unlink(missing_ok=True)
                 n += 1
+                freed += st.st_size
             if ses != current and not any(ses.glob("seg_*.ts")) and time.time() - ses.stat().st_mtime > 60:
                 shutil.rmtree(ses, ignore_errors=True)
-        return n, oldest
+            if oldest:
+                break
+        return n, freed, oldest, short
 
     # ---- control ---------------------------------------------------------------------------------
     def status(self) -> dict:

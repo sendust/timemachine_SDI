@@ -111,6 +111,7 @@ function init(cfg) {
     new Preview($("#pv-pgm"), { url: u(cfg.preview.pgm), label: `PLAYHEAD (PGM RETURN) · ${cfg.channels.monitor_input || "—"}` });
   }
   still.mount();
+  for (const id of ["pv-in", "pv-pgm"]) resizablePane($(`#${id}`));
   window.scenes = scenes = new Scenes({ pos: onAir, cue: () => null, go: seekTo, label }, cfg.ui.scene_seconds);
 }
 
@@ -142,7 +143,8 @@ function slow() {
   badge("#b-sig", r.no_signal ? "bad" : r.recording ? "ok" : "", r.no_signal ? "NO SIGNAL" : "INPUT");
   recPanel.update(r);
   const d = S.sys?.disk;
-  if (d?.total_gb) badge("#b-disk", d.free_gb < 200 ? "warn" : "ok", `DISK ${(d.free_gb / 1000).toFixed(2)} TB`);
+  if (d?.total_gb) badge("#b-disk", d.free_gb < (d.keep_free_gb ?? 200) ? "warn" : "ok",
+    d.free_gb < (d.keep_free_gb ?? 0) ? `DISK ${(d.free_gb / 1000).toFixed(2)} TB · 자동 삭제` : `DISK ${(d.free_gb / 1000).toFixed(2)} TB`);
   $("#b-peer").title = `Backup 명령 미러: ${S.cfg?.peer.url}`;
   updateMarkTimes();
   drawSys();
@@ -187,6 +189,40 @@ function spark(c, series, max, colors) {
     g.stroke();
   });
 }
+const fmtHours = h => h >= 48 ? `${Math.floor(h)}시간 (${(h / 24).toFixed(1)}일)` : `${Math.floor(h)}시간 ${String(Math.round((h % 1) * 60)).padStart(2, "0")}분`;
+// INPUT / PGM panes: browser resize grip (bottom-right) = taller and/or wider. The other pane shares
+// what is left of the row (min 320 px; below that it goes under). Size kept per browser; double-click
+// the title = default size.
+function resizablePane(el) {
+  if (!el) return;
+  const key = `tm.pv.${el.id}`;
+  try {
+    const v = JSON.parse(store.get(key, "null"));
+    if (v) { el.style.width = `${v.w}px`; el.style.height = `${v.h}px`; el.classList.add("sized"); }
+  } catch { /* bad value: default size */ }
+  let user = false;
+  el.addEventListener("pointerdown", e => {   // only the grip corner counts as a resize by the user
+    const r = el.getBoundingClientRect();
+    user = e.clientX > r.right - 20 && e.clientY > r.bottom - 20;
+    if (user && !el.classList.contains("sized")) {   // freeze the current size so the drag starts from it
+      el.style.width = `${el.offsetWidth}px`;
+      el.style.height = `${el.offsetHeight}px`;
+      el.classList.add("sized");
+    }
+  });
+  new ResizeObserver(() => {
+    if (!user || !el.style.height) return;
+    el.classList.add("sized");
+    store.set(key, JSON.stringify({ w: el.offsetWidth, h: el.offsetHeight }));
+  }).observe(el);
+  addEventListener("pointerup", () => { user = false; });
+  el.addEventListener("dblclick", e => {
+    if (!e.target.closest(".pv-head") || e.target.closest("button")) return;
+    el.style.width = el.style.height = "";
+    el.classList.remove("sized");
+    store.set(key, "null");
+  });
+}
 function drawSys() {
   const y = S.sys;
   if (!y) return;
@@ -216,6 +252,9 @@ function drawSys() {
       <div class="sb-h"><b>DISK</b><span class="dim">${esc(d.dev || "")}</span><span class="${lvl(used * 100, 85, 95)}">${(used * 100).toFixed(0)}%</span></div>
       ${bar(used, lvl(used * 100, 85, 95))}
       <div class="sb-f">여유 ${(d.free_gb / 1000).toFixed(2)} TB / ${(d.total_gb / 1000).toFixed(2)} TB</div>
+      ${d.hours_left != null ? `<div class="sb-f" title="녹화 ${d.rec_gbh} GB/h ${d.rec_gbh_measured ? "(최근 1분 실측)" : "(코덱 기준 추정)"}&#10;여유 공간 전체 = ${fmtHours(d.hours_left)}&#10;여유가 ${d.keep_free_gb} GB(keep_free_gb) 아래로 내려가면 오래된 녹화부터 자동 삭제">${d.free_gb < d.keep_free_gb
+        ? `<span class="warn">자동 삭제 중 · 유지 ${d.keep_free_gb} GB</span>`
+        : `녹화 ≈ <b>${fmtHours(d.hours_left)}</b> · 자동삭제까지 ${fmtHours(d.hours_to_purge)}`}</div>` : ""}
       <div class="sb-f">R ${d.read_mbs ?? "-"} · W ${d.write_mbs ?? "-"} MB/s${d.busy != null ? ` · busy ${d.busy}%` : ""}</div></div>`);
   }
   const nics = (y.nics || []).filter(n => n.ips.length);

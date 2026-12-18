@@ -36,6 +36,7 @@ export class Scenes {
   cuts() { const t = this.threshold(); return this.data ? this.data.frames.filter(([, s]) => s >= t).map(([k]) => k) : []; }
 
   async run() {
+    this.fold(false);
     if (this.busy) return;
     let f = this.h.cue() ?? this.h.pos();
     if (f == null) return;
@@ -61,7 +62,9 @@ export class Scenes {
     }
   }
 
-  clear() { this.data = null; this.key = null; $("#sc-info").textContent = ""; }
+  // ✕ = clear and fold the strip away; SCENE ( / ) opens it again
+  clear() { this.data = null; this.key = null; $("#sc-info").textContent = ""; this.fold(true); }
+  fold(on) { $("#sc-box").hidden = on; $("#sc-close").hidden = on; }
 
   slot() { return this.cv.clientWidth / (this.data.to - this.data.from + 1); }
   frameAt(e) {
