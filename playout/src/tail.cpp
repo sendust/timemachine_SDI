@@ -120,6 +120,9 @@ int Tail::follow(const Seg& s, const std::string& next_path, bool& closed_ok) {
   g.growing = true;
   index_.set_tail(g);
   cache_.put(d);
+  // keep this segment and the previous one (its csv line may still be on the way) through trim()
+  cache_.keep_from(prev_first_ >= 0 && prev_first_ < s.first ? prev_first_ : s.first);
+  prev_first_ = s.first;
   { std::lock_guard<std::mutex> lk(mu_); st_.active = true; st_.segments++; }
 
   const int iosz = 1 << 16;

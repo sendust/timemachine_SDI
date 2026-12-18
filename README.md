@@ -59,6 +59,11 @@ Web UI: `http://<host>:8400/`. Previews need MediaMTX (RTSP :8554, WebRTC :8889)
   `root` = recording path; `keep_free_gb` (default 900) = free space to keep: below it the oldest recordings
   are deleted first until it is free again; `retention_hours` (3) = age limit, 0 = none. Neither rule deletes
   what the playout still has to play; the space rule also keeps the last 10 minutes.
+- **Delay range** (`playout` in `timemachine.json`, tm-playout + tm-api restart to apply): `min_delay` 1.5 s ..
+  `max_delay` 10800 s (3 h, kept equal to `retention_hours`); scrubbing stops at the oldest recording still there.
+- **Clock drift**: the output never skips frames. Without genlock (REF FREE) the delay follows the output card's
+  clock (now ~1 frame / 41 min longer); LIVE or any command re-locks it. Bottom stats show `drift` (frames) and
+  `repeat` (frames repeated only if the delay would fall below `min_delay`). Genlock the output to stop the drift.
 - **"준비 중"** (blue): a command waits for its frames (up to 1.5 s); it shows the state that follows (PLAY / PAUSE).
 - **Recording**: START records for `recorder.default_minutes` (120), +10 min extends, OPEN END removes the end;
   the remaining time blinks red in the last 5 minutes. **⏰ 예약**: daily / weekday schedules; STOP during a

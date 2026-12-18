@@ -320,7 +320,7 @@ function render() {
     badge("#b-ref", p.ref_locked ? "ok" : "", p.ref_locked ? "REF LOCK" : "REF FREE");
     $("#st-msg").textContent = under ? "⚠ 출력 언더런 (프레임 반복)" : filler ? "필러 출력 중: 기록 없는 구간 / 디코드 대기" : p.error || "";
     $("#stats").textContent =
-      `underrun ${p.underruns} · filler ${p.holds} · late ${p.late} · dropped ${p.dropped} · slip ${p.slips} · ` +
+      `underrun ${p.underruns} · filler ${p.holds} · late ${p.late} · dropped ${p.dropped} · drift ${p.drift != null ? (p.drift >= 0 ? "+" : "") + p.drift.toFixed(1) + "f" : "?"} · repeat ${p.slips} · ` +
       `decode ${p.decode_ms}ms · seg ${p.segments} · 녹화 재시작 ${S.rec?.restarts ?? "?"} · ` +
       `PGM 프리뷰 ${S.mon?.running ? "on" : "off"} · CPU ${S.sys?.cpu ?? "?"}% · load ${S.sys?.load?.[0]?.toFixed(1) ?? "?"}`;
   }

@@ -303,7 +303,7 @@ std::shared_ptr<const Decoded> SegCache::get(int64_t k, bool req) {
 void SegCache::trim(int64_t lo, int64_t hi) {
   std::lock_guard<std::mutex> lk(mu_);
   for (auto it = done_.begin(); it != done_.end();)
-    if (it->first + it->second->n <= lo || it->first >= hi) it = done_.erase(it);
+    if (it->first < keep_from_.load() && (it->first + it->second->n <= lo || it->first >= hi)) it = done_.erase(it);
     else ++it;
 }
 

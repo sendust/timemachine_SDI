@@ -49,7 +49,8 @@ struct Status {
   int64_t o_play = 0, src = 0, edge = 0, oldest = 0;
   double live = 0, delay = 0, src_time = 0, live_offset = 0;
   int rate = 1;
-  uint64_t underruns = 0, late = 0, dropped = 0, holds = 0, slips = 0;
+  uint64_t underruns = 0, late = 0, dropped = 0, holds = 0, slips = 0;   // slips: min-delay repeats
+  double drift = 0;    // frames the delay has walked from the locked delay (clock drift, not corrected)
   uint32_t buffered = 0;
   size_t queue = 0, cached = 0, segments = 0;
   bool pending = false, ref_locked = false;
@@ -148,8 +149,11 @@ class Engine : public IDeckLinkVideoOutputCallback {
   double clk_now_ = 0, clk_o_ = 0;     // system time / fractional out frame at that time
   std::atomic<uint64_t> underruns_{0}, late_{0}, dropped_{0}, holds_{0}, slips_{0};
   int64_t last_hold_o_ = -10;   // producer only: first filler of a run is logged
-  double drift_ema_ = 0;
+  double drift_ema_ = 0;               // producer only
+  long drift_logged_ = 0;              // producer only
   bool drift_warned_ = false;
+  std::atomic<double> drift_frames_{0};  // delay minus locked delay (frames), for status
+  std::atomic<bool> ref_locked_{false};
   std::string last_error_;
 };
 

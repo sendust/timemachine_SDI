@@ -7,7 +7,7 @@
     "playout_output": "DeckLink Duo (2)",
     "monitor_input": "DeckLink Duo (3)"
   },
-  "playout": { "min_delay": 1.5, "max_delay": 7200, "start_delay": 10, "filler": "hold", "freeze": "field" },
+  "playout": { "min_delay": 1.5, "max_delay": 10800, "start_delay": 10, "filler": "hold", "freeze": "field" },
   "preview": { "enabled": true, "rtsp_base": "rtsp://127.0.0.1:8554", "webrtc_port": 8889, "input_path": "tm_in", "pgm_path": "tm_pgm" },
   "peer": { "url": "", "mirror": false },
   "ui": { "direct_seek": false, "scene_seconds": 5 }

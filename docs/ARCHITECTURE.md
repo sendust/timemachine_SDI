@@ -8,7 +8,7 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
 | 항목 | 결정 |
 |---|---|
 | 포맷 | 1080i59.94, 임베디드 오디오 8ch, SDI 타임코드 없음 |
-| delay | 0~2시간 (`max_delay` 7200 s). 링버퍼 보관은 3시간 |
+| delay | 1.5 s~3시간 (`max_delay` 10800 s, 보관 `retention_hours` 3과 맞춤). 실제 범위는 남아 있는 가장 오래된 녹화까지 |
 | 최소 delay | 기본 2.0 s (`min_delay`). 1 s 세그먼트에서 안정적으로 가능한 값 |
 | 운용 | 운영자가 pause / seek를 수시로 한다 |
 | 레퍼런스 | 지금은 free-run. 나중에 외부 레퍼런스를 연결하며 코드 변경은 필요 없다 |
@@ -119,6 +119,11 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
     - 녹화 지연: 디스크에 쓰인 최신 프레임은 시계보다 약 0.57 s 늦다(캡처 + 인코드). `playout_calib` off0(약 −17 프레임)와 같은 값이다.
     - tail의 mpegts 헤더 스캔은 기본 probesize 5 MB(인트라 약 12 프레임)를 읽은 뒤에야 패킷을 낸다. 그래서 엣지가 0.57~1.52 s 톱니로 늦었고, 1.5 s delay에서 filler가 8% 났다. probesize를 32 KB로 줄이면 0.56~0.71 s로 일정하다.
     - 재시작 직후 tail이 로딩 중인 인덱스의 닫힌 세그먼트부터 하나씩 따라가 몇 분 동안 엣지에 못 미쳤다. 이제는 아직 쓰이는 파일만 따라간다.
+    - LIVE filler(2026-12-19): 재생 위치가 live에서 5 s 넘게 떨어져 있으면 producer의 캐시 정리(`trim(src−90, src+150)`)가
+      tail이 채우던 세그먼트까지 지웠다. 쓰이는 중인 파일은 일반 디코드가 거절하므로(tail 몫), LIVE 명령은 파일이 닫혀 다시 디코드될
+      때까지 0.4 s~1.5 s 넘게 기다렸고 1.5 s를 넘으면 filler가 났다(시작 직후, 먼 과거에서 LIVE). 이제 tail의 최근 세그먼트 2개
+      (쓰이는 것과 csv를 기다리는 바로 앞 것)는 trim하지 않는다(`SegCache::keep_from`). Duo (4)에서 지연 3~300 s, −150 s에서 LIVE 10번:
+      filler 0, 전환 2~250 ms(이전: 3번 중 2번 filler 6~11 프레임).
   - `make test` 외에 `build/tail_lag <root> [초]`(엣지 지연 측정), `build/index_check <root>`(세그먼트 위치를 mtime·calib와 대조)가 있다.
 - **세션 위치 기준**(`playout_pts0`): 세션 폴더에 프레임 0의 pts를 저장한다.
   - 보관 정리로 첫 세그먼트들이 지워져도 세션 위치가 밀리지 않는다.
@@ -161,8 +166,12 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
   - 범위는 `[max(가장 오래된 기록, live − max_delay), min(live − min_delay, 기록 끝)]`으로 제한한다.
 - **정지 화면**: top field를 line-double한다. 인터레이스 떨림을 막기 위해서다.
 - **오디오**: 연속 재생 중에는 커서를 이어 간다. 점프하면 다시 맞추고 5 ms 페이드인을 넣는다. 59.94의 1601.6 샘플/프레임 패턴을 정확히 지킨다.
-- **드리프트 보정**: rate가 1이고 delay가 목표에서 1 프레임 이상 벗어나면 1 프레임 slip한다(로그 `drift-slip`).
-  - free-run일 때만 가끔 일어난다. 레퍼런스를 연결하면 사실상 0이다.
+- **클럭 드리프트 (보정하지 않음)**: 송출 중 프레임을 건너뛰지 않는다. 출력은 카드 클럭으로만 나가고, 입력과 출력 클럭이 다르면 delay가 그만큼 천천히 늘거나 준다.
+  - free-run(REF FREE)인 지금 Duo 2 출력은 입력보다 약 13.5 ppm 느리다. delay가 약 41분에 1 프레임(하루 약 1.2 s) 늘어난다.
+  - 근본 해결은 출력 카드를 입력과 같은 하우스 싱크로 genlock 하는 것이다. 그러면 drift는 0이다.
+  - status `drift`는 delay가 잠근 값에서 몇 프레임 움직였는지를 보여 준다. 1 프레임 움직일 때마다 로그 `drift: delay +N frames …`를 남긴다. UI 하단 통계에도 `drift`로 나온다.
+  - 예외 하나: delay가 `min_delay` 아래로 줄어들면(출력이 입력보다 빠를 때) live edge를 따라잡아 filler가 나므로, 그때만 1 프레임을 **반복**한다(건너뛰지 않음). 로그는 `min-delay-repeat`, 횟수는 status `slips`(UI `repeat`)다.
+  - 새 명령(LIVE, 점프, delay 변경)이나 playout 재시작은 delay를 다시 잠근다. 재시작하면 쌓인 drift만큼 앞으로 옮겨 간다.
 - **상태 저장**: 명령마다 `data/playout.state`(rate/delay/src)에 기록한다. 재시작하면 같은 delay로, 정지 중이었다면 같은 프레임으로 복귀한다.
 - **빌드**: `/usr/local`의 정적 ffmpeg(libav 63)와 DeckLink SDK 12.4 헤더로 빌드한다. apt로 libav를 업그레이드해도 영향이 없다.
 
@@ -254,9 +263,9 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
 
 ## 8. 남은 일
 
-1. **24시간 soak 테스트**: underrun 0, slip 횟수, 메모리, 보관 정리 동작을 확인한다.
+1. **24시간 soak 테스트**: underrun 0, drift 누적량, 메모리, 보관 정리 동작을 확인한다.
 2. 장애 주입: 디스크 가득 참, MediaMTX 중단(녹화가 영향을 받지 않는지), 입력 SDI 뽑기, 손상된 세그먼트.
 3. Backup 서버 구성 및 미러 테스트. chrony 설정.
-4. 레퍼런스 연결 후: genlock 확인(REF LOCK 표시), slip이 0인지 확인, 라우터 전환 확인.
+4. 레퍼런스 연결 후: genlock 확인(REF LOCK 표시), drift가 0에 머무는지 확인, 라우터 전환 확인.
 5. 추가하면 좋은 것: 하드웨어 리모트(OSC/HTTP 한 줄 명령), 타임라인 썸네일, 프리뷰 8ch 미터, UI 인증.
 6. TS pts 33bit wrap(연속 녹화 26.5시간마다): playout 인덱스는 처리한다. scene 분석에서 wrap을 가로지르는 구간 처리는 미검증이다.

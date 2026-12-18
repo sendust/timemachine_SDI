@@ -289,6 +289,8 @@ void Engine::commit(int64_t src, int rate, double lock, const char* why) {
   next_prep_ = o_eff;
   aud_valid_ = false;
   drift_ema_ = 0;
+  drift_frames_ = 0;
+  drift_logged_ = 0;
   logf("commit %s: out %lld src %lld rate %d delay %.3f s", why, (long long)o_eff, (long long)src, rate, lock / FPS);
 }
 
@@ -385,7 +387,10 @@ void Engine::producer() {
       }
     }
 
-    // clock drift between input and output: slip one frame when the delay walks off by >= 1 frame
+    // clock drift between input and output: NOT corrected by skipping frames. Without genlock the delay
+    // follows the output card's clock (grows or shrinks ~1 frame / 40 min at ~14 ppm); genlock the output
+    // to the input's reference to stop it. The one exception: the delay may never shrink below
+    // min_delay (the live edge would run out = fillers), so there ONE frame is repeated (never skipped).
     if (now - last_drift > 2.0 && !p.active) {
       last_drift = now;
       Anchor a;
@@ -393,16 +398,25 @@ void Engine::producer() {
       if (a.rate == 1) {
         double err = delay_frames_at(next_prep_, a.src_at(next_prep_)) - a.lock_delay;
         drift_ema_ = 0.7 * drift_ema_ + 0.3 * err;
-        if (std::fabs(err) > 30) {   // not clock drift (that is < 1 frame / minute): never crawl at 1 frame / 2 s
-          if (!drift_warned_) logf("drift: delay is %.0f frames off the locked delay: not slipping", err);
+        drift_frames_ = drift_ema_;
+        if (std::fabs(err) > 30) {   // not clock drift (that is < 1 frame / minute)
+          if (!drift_warned_) logf("drift: delay is %.0f frames off the locked delay (input clock jump?)", err);
           drift_warned_ = true;
-          drift_ema_ = 0;
-        } else if (std::fabs(drift_ema_) >= 1.0) {
+        } else {
           drift_warned_ = false;
-          int64_t o_eff;
-          { std::lock_guard<std::mutex> lk(qmu_); o_eff = next_sched_ + 1; }
-          slips_++;
-          commit(a.src_at(o_eff) + (drift_ema_ > 0 ? 1 : -1), 1, a.lock_delay, "drift-slip");
+          if (std::fabs(drift_ema_ - drift_logged_) >= 1.0) {   // every whole frame, with hysteresis
+            long whole = lround(drift_ema_);
+            logf("drift: delay %+ld frames from locked %.3f s (now %.3f s), output follows its own clock%s",
+                 whole, a.lock_delay / FPS, (a.lock_delay + drift_ema_) / FPS,
+                 ref_locked_ ? "" : ", not genlocked");
+            drift_logged_ = whole;
+          }
+          if (drift_ema_ <= -1.0 && a.lock_delay + drift_ema_ < cfg_.min_delay * FPS - 0.5) {
+            int64_t o_eff;
+            { std::lock_guard<std::mutex> lk(qmu_); o_eff = next_sched_ + 1; }
+            slips_++;
+            commit(a.src_at(o_eff) - 1, 1, a.lock_delay, "min-delay-repeat");
+          }
         }
       }
     }
@@ -563,10 +577,12 @@ Status Engine::status() {
   s.dropped = dropped_;
   s.holds = holds_;
   s.slips = slips_;
+  s.drift = drift_frames_;
   if (out_) {
     out_->GetBufferedVideoFrameCount(&s.buffered);
     BMDReferenceStatus rs = 0;
     if (out_->GetReferenceStatus(&rs) == S_OK) s.ref_locked = rs & bmdReferenceLocked;
+    ref_locked_ = s.ref_locked;
   }
   { std::lock_guard<std::mutex> lk(qmu_); s.queue = queue_.size(); }
   s.cached = cache_.size();

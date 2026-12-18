@@ -65,8 +65,13 @@ class SegCache {
   void request(int64_t k, Prio p = SEEK);
   void put(std::shared_ptr<const Decoded> d);   // tail reader: a growing segment
   void drop(int64_t first);
-  // drop everything outside [lo, hi)
+  // drop everything outside [lo, hi), except the live edge (see keep_from)
   void trim(int64_t lo, int64_t hi);
+  // tail reader: segments from this idx on are the live edge and survive trim(). Their files are still
+  // being written, so request() refuses them (the tail reader owns them): trimmed while the playout ran
+  // far behind live, a LIVE command found nothing at the edge and waited for the file to close and be
+  // decoded again (0.4 s .. > 1.5 s = fillers, 2026-12-19).
+  void keep_from(int64_t first) { keep_from_.store(first); }
   size_t size() const;
   std::string describe(int64_t k) const;   // cache state of the segment holding k (diagnostics)
   // A segment buffer (frames + 6 spare, ~150 MB) from the pool. Buffers are reused, never freed on the
@@ -95,6 +100,7 @@ class SegCache {
   bool run_ = true;
   double last_ms_ = 0;
   double last_first_ms_ = 0;
+  std::atomic<int64_t> keep_from_{INT64_MAX};
 };
 
 // Decodes segment s into d (already visible in the cache): frames [off, n) first, published one by one,

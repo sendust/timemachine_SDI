@@ -50,7 +50,7 @@ DEFAULTS = {
         "socket": "run/playout.sock",
         "state": "data/playout.state",
         "min_delay": 2.0,
-        "max_delay": 7200.0,
+        "max_delay": 10800.0,
         "start_delay": 10.0,
         "filler": "hold",            # gap / underrun: hold (last picture) | black
         "freeze": "field",           # paused picture: field (no flicker) | frame

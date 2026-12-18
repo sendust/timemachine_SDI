@@ -58,6 +58,7 @@ class Tail {
   struct Check { int64_t first; int n; std::string path; double t; };
   std::vector<Check> checks_;   // finished segments waiting for their csv line
   std::string done_path_;       // last segment followed (never twice)
+  int64_t prev_first_ = -1;     // first idx of the segment followed before the current one
 };
 
 }  // namespace tmp

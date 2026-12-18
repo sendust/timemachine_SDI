@@ -57,7 +57,7 @@ static std::string status_json(Engine& e) {
            "{\"ok\":true,\"out\":%lld,\"src\":%lld,\"rate\":%d,\"live\":%.2f,\"delay\":%.3f,\"src_time\":%.3f,"
            "\"edge\":%lld,\"oldest\":%lld,\"segments\":%zu,\"live_offset\":%.2f,\"pending\":%s,"
            "\"pending_rate\":%d,\"pending_verb\":\"%s\","
-           "\"underruns\":%llu,\"holds\":%llu,\"late\":%llu,\"dropped\":%llu,\"slips\":%llu,\"buffered\":%u,"
+           "\"underruns\":%llu,\"holds\":%llu,\"late\":%llu,\"dropped\":%llu,\"slips\":%llu,\"drift\":%.2f,\"buffered\":%u,"
            "\"queue\":%zu,\"cached\":%zu,\"decode_ms\":%.1f,\"seek_first_ms\":%.1f,\"ref_locked\":%s,"
            "\"tail\":{\"active\":%s,\"segments\":%lld,\"frames\":%lld,\"mismatches\":%lld,\"frame_ms\":%.2f},"
            "\"error\":\"%s\"}",
@@ -65,7 +65,7 @@ static std::string status_json(Engine& e) {
            (long long)s.oldest, s.segments, s.live_offset, s.pending ? "true" : "false", s.pending_rate,
            json_escape(s.pending_verb).c_str(),
            (unsigned long long)s.underruns, (unsigned long long)s.holds, (unsigned long long)s.late,
-           (unsigned long long)s.dropped, (unsigned long long)s.slips, s.buffered, s.queue, s.cached, s.decode_ms, s.seek_first_ms,
+           (unsigned long long)s.dropped, (unsigned long long)s.slips, s.drift, s.buffered, s.queue, s.cached, s.decode_ms, s.seek_first_ms,
            s.ref_locked ? "true" : "false", s.tail.active ? "true" : "false", (long long)s.tail.segments,
            (long long)s.tail.frames, (long long)s.tail.mismatches, s.tail.frame_ms, json_escape(s.last_error).c_str());
   return b;
