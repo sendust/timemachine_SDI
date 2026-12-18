@@ -254,7 +254,7 @@ function drawSys() {
       <div class="sb-f">여유 ${(d.free_gb / 1000).toFixed(2)} TB / ${(d.total_gb / 1000).toFixed(2)} TB</div>
       ${d.hours_left != null ? `<div class="sb-f" title="녹화 ${d.rec_gbh} GB/h ${d.rec_gbh_measured ? "(최근 1분 실측)" : "(코덱 기준 추정)"}&#10;여유 공간 전체 = ${fmtHours(d.hours_left)}&#10;여유가 ${d.keep_free_gb} GB(keep_free_gb) 아래로 내려가면 오래된 녹화부터 자동 삭제">${d.free_gb < d.keep_free_gb
         ? `<span class="warn">자동 삭제 중 · 유지 ${d.keep_free_gb} GB</span>`
-        : `녹화 ≈ <b>${fmtHours(d.hours_left)}</b> · 자동삭제까지 ${fmtHours(d.hours_to_purge)}`}</div>` : ""}
+        : `녹화 ≈ <b>${fmtHours(d.hours_left)}</b></div><div class="sb-f">자동삭제까지 ${fmtHours(d.hours_to_purge)}`}</div>` : ""}
       <div class="sb-f">R ${d.read_mbs ?? "-"} · W ${d.write_mbs ?? "-"} MB/s${d.busy != null ? ` · busy ${d.busy}%` : ""}</div></div>`);
   }
   const nics = (y.nics || []).filter(n => n.ips.length);
@@ -265,6 +265,10 @@ function drawSys() {
       ${bar(u, lvl(u * 100, 60, 85))}
       <canvas class="sb-g" data-g="nic:${esc(n.name)}"></canvas>
       <div class="sb-f"><span class="rx">▼ ${bps(n.rx_bps)}</span> <span class="tx">▲ ${bps(n.tx_bps)}</span>${sp ? ` / ${n.speed_mbps >= 1000 ? n.speed_mbps / 1000 + "G" : n.speed_mbps + "M"}` : ""}</div></div>`);
+  }
+  if (y.hostname && $("#hostname").textContent !== y.hostname) {
+    $("#hostname").textContent = y.hostname;
+    document.title = `TIMEMACHINE ${S.cfg?.system?.name || ""} · ${y.hostname}`;
   }
   $("#sysbar").innerHTML = `<div class="sb host"><b>${esc(y.hostname || "")}</b><div class="sb-f">${esc(y.time || "")}</div>
     <div class="sb-f">api ${y.api_rss_mb ?? "?"} MB</div></div>` + cells.join("");
