@@ -169,6 +169,8 @@ void Engine::schedule_one() {
     if (!item.audio.empty()) audio = item.audio.data();
   } else {
     underruns_++;
+    logf("underrun at out %lld: queue %zu, front %lld", (long long)o, queue_.size(),
+         queue_.empty() ? -1LL : (long long)queue_.front().o);
     pf = last_;
     if (pf != &black_) pf->refs++;
   }
@@ -355,12 +357,26 @@ void Engine::producer() {
       Seg s;
       auto d0 = cache_.get(src);
       bool ready = d0 != nullptr || !index_.find(src, s) || now - p.since > 1.5;
+      int len = d0 ? std::max(d0->total, d0->n.load()) : 0;   // frames the segment has (decoded or not)
+      // into PLAY while the segment is still being decoded from this frame on: wait for the audio of the
+      // first frames too (it comes out a little behind the picture), or they air silent
+      if (d0 && rate == 1 && d0->n.load() < len && now - p.since <= 1.5 &&
+          (d0->asamples() == 0 || d0->abase + d0->asamples() < sample_of_idx(src + 2)))
+        ready = false;
+      // into PLAY: the next frames must keep coming. Committing on the first decoded frame alone left the
+      // producer short a frame or two later (filler). Wait until 6 frames are there (~+30 ms).
+      if (d0 && rate == 1 && ready && now - p.since <= 1.5)
+        for (int i = 1; i < 6; i++) {
+          Seg si;
+          if (!index_.find(src + i, si)) break;          // gap / end of the recording: nothing to wait for
+          if (!cache_.get(src + i, false)) { ready = false; break; }
+        }
       // jumping INTO PLAY near the end of a segment: also wait for the next one, or the output holds
       // (filler) ~10 frames later while it decodes (~0.3 s). Still bounded by the same 1.5 s.
-      if (d0 && rate == 1 && d0->first + d0->n - src < 24 && now - p.since <= 1.5) {
-        int64_t nx = d0->first + d0->n;
+      if (d0 && rate == 1 && d0->first + len - src < 24 && now - p.since <= 1.5) {
+        int64_t nx = d0->first + len;
         Seg s2;
-        if (index_.find(nx, s2) && !cache_.get(nx)) ready = false;
+        if (index_.find(nx, s2) && !cache_.get(nx, false)) { cache_.request(nx, SegCache::NEXT); ready = false; }
       }
       if (ready) {
         { std::lock_guard<std::mutex> lk(amu_); if (pending_.since == p.since && pending_.verb == p.verb) pending_.active = false; }
@@ -406,7 +422,7 @@ void Engine::producer() {
     it.o = o;
     it.src = src;
     auto d = cache_.get(src);
-    if (a.rate == 1) { cache_.request(src + 30); cache_.request(src + 60); }
+    if (a.rate == 1) { cache_.request(src + 30, SegCache::AHEAD); cache_.request(src + 60, SegCache::AHEAD); }
     if (!d) {
       Seg s;
       bool exists = index_.find(src, s);
@@ -417,6 +433,10 @@ void Engine::producer() {
       // last moment left the card with nothing = underrun (seen on seeks while playing).
       if (exists && o > sched + 3) { usleep(2000); continue; }
       it.pf = cfg_.filler_black ? &black_ : nullptr;            // gap / not recorded / too late
+      if (o != last_hold_o_ + 1)   // first filler of a run: say why
+        logf("filler from out %lld: src %lld %s, %s", (long long)o, (long long)src,
+             exists ? "recorded" : "NOT recorded", cache_.describe(src).c_str());
+      last_hold_o_ = o;
       holds_++;
       aud_valid_ = false;
     } else {
@@ -447,8 +467,10 @@ void Engine::producer() {
     }
     last_src_ = src;
     if (now - last_trim > 0.5) {
+      double t0 = now_s();
       cache_.trim(src - 90, src + 150);
       last_trim = now;
+      if (now_s() - t0 > 0.005) logf("cache trim took %.1f ms", (now_s() - t0) * 1000);
     }
   }
 }
@@ -549,6 +571,7 @@ Status Engine::status() {
   { std::lock_guard<std::mutex> lk(qmu_); s.queue = queue_.size(); }
   s.cached = cache_.size();
   s.decode_ms = cache_.last_decode_ms();
+  s.seek_first_ms = cache_.last_first_ms();
   s.tail = tail_.stats();
   s.last_error = last_error_;
   return s;

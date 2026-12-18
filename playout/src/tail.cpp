@@ -115,10 +115,7 @@ int Tail::follow(const Seg& s, const std::string& next_path, bool& closed_ok) {
   src.last_growth = now_s();
 
   const int cap = s.n + 6;   // frames; the buffers never move while the producer reads them
-  auto d = std::make_shared<Decoded>();
-  d->first = s.first;
-  d->video.resize(size_t(cap) * FRAME_BYTES);
-  d->audio.resize(size_t(cap) * 1602 * CH);
+  auto d = cache_.make(s.first, cap);
   Seg g = s;
   g.growing = true;
   index_.set_tail(g);

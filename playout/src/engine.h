@@ -56,6 +56,7 @@ struct Status {
   int pending_rate = -1;            // rate after the pending command (-1 = none pending)
   std::string pending_verb;
   double decode_ms = 0;
+  double seek_first_ms = 0;    // last seek into a segment: open -> its frame decoded
   TailStats tail;
   std::string last_error;
 };
@@ -146,6 +147,7 @@ class Engine : public IDeckLinkVideoOutputCallback {
   std::mutex cmu_;                     // clock map
   double clk_now_ = 0, clk_o_ = 0;     // system time / fractional out frame at that time
   std::atomic<uint64_t> underruns_{0}, late_{0}, dropped_{0}, holds_{0}, slips_{0};
+  int64_t last_hold_o_ = -10;   // producer only: first filler of a run is logged
   double drift_ema_ = 0;
   bool drift_warned_ = false;
   std::string last_error_;

@@ -13,7 +13,7 @@ External control (Stream Deck / Companion) over OSC: [docs/OSC_PROTOCOL.md](docs
 | `timemachine.json` | Settings: channel plan (DeckLink devices), storage, delay limits, previews, peer |
 | `backend/recorder.py` | **tm-recorder**: input → 1 s TS segments, watchdog, retention |
 | `backend/schedule.py` | scheduled recordings (`data/schedules.json`): daily / weekday, skip, used by recorder and api |
-| `playout/` | **tm-playout** (C++): segments → output SDI, live-edge reader for the file being recorded. `make -C playout`; checks: `make -C playout test` (`build/tail_check`, `build/tail_lag`, `build/index_check`) |
+| `playout/` | **tm-playout** (C++): segments → output SDI, live-edge reader for the file being recorded. `make -C playout`; checks: `make -C playout test` (`build/tail_check`, `build/tail_lag`, `build/index_check`, `build/seek_check`) |
 | `backend/run_playout.py` | Starts tm-playout with the arguments from `timemachine.json` |
 | `backend/main.py`, `www/` | **tm-api** + web UI on port 8400 |
 | `backend/osc.py` | OSC over UDP inside tm-api: commands on 8401, feedback to <sender>:8402 (see [docs/OSC_PROTOCOL.md](docs/OSC_PROTOCOL.md)) |

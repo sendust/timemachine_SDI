@@ -46,7 +46,12 @@ int main(int argc, char** argv) {
     if (!t) continue;   // not one the tail produced (the first, before it synced)
     last = s.first;
     std::string err;
-    auto r = decode_segment(s, err);
+    auto r = std::make_shared<Decoded>();
+    r->first = s.first;
+    r->video.resize(size_t(s.n) * FRAME_BYTES);
+    r->audio.resize(size_t(s.n + 6) * 1602 * CH);
+    double fm;
+    if (!decode_segment(s, 0, *r, err, fm)) r.reset();
     if (!r) { printf("%s: normal decode failed: %s\n", s.path.c_str(), err.c_str()); bad++; continue; }
     int n = t->n;
     bool vid = n == r->n && memcmp(t->video.data(), r->video.data(), size_t(n) * FRAME_BYTES) == 0;

@@ -25,7 +25,7 @@ build/tm-playout: $(OBJ)
 # is still being written):  make test && build/tail_check <root> 10
 # build/tail_lag <root> [s]: how far the live edge trails the clock; build/index_check <root>: segment
 # placement vs file time + calibration
-test: build/tail_check build/tail_lag build/index_check
+test: build/tail_check build/tail_lag build/index_check build/seek_check
 
 build/tail_check: test/tail_check.cpp build/decoder.o build/segindex.o build/tail.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDLIBS)
@@ -43,3 +43,7 @@ clean:
 	rm -rf build
 
 .PHONY: all clean test
+
+# build/seek_check <root> [n]: seek decode == full decode, old vs new decode times
+build/seek_check: test/seek_check.cpp build/decoder.o build/segindex.o
+	$(CXX) $(CXXFLAGS) -DLEGACY='"legacy_decode.inc"' -Itest -o $@ $^ $(LDLIBS)
