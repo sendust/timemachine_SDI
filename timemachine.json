@@ -1,0 +1,14 @@
+{
+  "system": { "name": "MAIN", "role": "main" },
+  "http": { "host": "0.0.0.0", "port": 8400 },
+  "storage": { "root": "/mnt/raid0_old/timeshift", "retention_hours": 3.0, "min_free_gb": 50 },
+  "channels": {
+    "record_input": "DeckLink Duo (1)",
+    "playout_output": "DeckLink Duo (2)",
+    "monitor_input": "DeckLink Duo (3)"
+  },
+  "playout": { "min_delay": 1.5, "max_delay": 7200, "start_delay": 10, "filler": "hold", "freeze": "field" },
+  "preview": { "enabled": true, "rtsp_base": "rtsp://127.0.0.1:8554", "webrtc_port": 8889, "input_path": "tm_in", "pgm_path": "tm_pgm" },
+  "peer": { "url": "", "mirror": false },
+  "ui": { "direct_seek": false, "scene_seconds": 5 }
+}

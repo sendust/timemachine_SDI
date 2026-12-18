@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>TIMEMACHINE</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b0e12'/%3E%3Ccircle cx='8' cy='8' r='4.5' fill='%23ff3b3b'/%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="brand">TIMEMACHINE <span id="sysname" class="sys">—</span></div>
+  <div class="badges">
+    <span class="badge rec" id="b-rec" title="녹화 (tm-recorder)"><i class="dot"></i><span>REC</span></span>
+    <span class="badge" id="b-sig" title="입력 신호">INPUT</span>
+    <span class="badge" id="b-out" title="출력 (tm-playout)">OUTPUT</span>
+    <span class="badge" id="b-ref" title="레퍼런스 (genlock)">REF</span>
+    <span class="badge" id="b-disk" title="녹화 디스크">DISK</span>
+    <span class="badge" id="b-peer" title="Backup 명령 미러" hidden>MIRROR</span>
+  </div>
+  <div class="clock" id="clock">--:--:--</div>
+  <button id="mode" class="mode" title="ON AIR (조작 잠금) / SEARCH (탐색·편집) 전환">—</button>
+</header>
+
+<main>
+  <section class="previews">
+    <div class="pv" id="pv-in"></div>
+    <div class="pv" id="pv-pgm"></div>
+  </section>
+
+  <section class="onair" id="onair">
+    <div class="state" id="st-rate">—</div>
+    <div class="big"><label>DELAY</label><div id="st-delay" class="num">--:--:--.--</div></div>
+    <div class="row"><label>PLAYHEAD 소스</label><span id="st-src" class="num">--:--:--.--</span></div>
+    <div class="row"><label>LIVE</label><span id="st-live" class="num">--:--:--.--</span></div>
+    <div class="row"><label>기록 범위</label><span id="st-range" class="num">—</span></div>
+    <div class="msg" id="st-msg"></div>
+  </section>
+
+  <section class="recp" id="recp">
+    <div class="rp-head">
+      <b>REC</b><span id="rp-state" class="rp-state">—</span><span id="rp-by" class="dim"></span>
+      <button class="sm" id="rp-sched" title="예약 녹화 (매일 / 요일)">⏰ 예약</button>
+    </div>
+    <div class="rp-rem"><span id="rp-rem" class="num">--:--:--</span><span id="rp-end" class="dim"></span></div>
+    <div class="rp-btns">
+      <button class="rp-go" id="rp-start" title="녹화 시작 (기본 길이)">● START</button>
+      <button id="rp-startopen" title="끝 시각 없이 녹화 시작">● OPEN END</button>
+      <button id="rp-ext" title="녹화 길이 연장">+10분</button>
+      <button id="rp-open" title="끝 시각 없애기 (정지할 때까지 녹화)">OPEN END</button>
+      <button class="ctl rp-stop" id="rp-stop" title="녹화 정지 (예약 녹화면 이번 회차 중단)">■ STOP</button>
+    </div>
+    <div class="rp-next dim" id="rp-next"></div>
+  </section>
+
+  <section class="marks">
+    <div class="mk-bar">
+      <b>MARK</b><span id="mk-count" class="dim"></span>
+      <button class="sm ctl" id="mk-add" title="현재 PLAYHEAD 위치에 마크 추가 (M)">+ MARK</button>
+      <button class="sm ctl" id="mk-clear" title="마크 모두 삭제">모두 삭제</button>
+    </div>
+    <div id="mk-list"><div class="dim mk-empty">마크 없음 · SEARCH 모드에서 M 또는 + MARK</div></div>
+  </section>
+
+  <section class="timeline">
+    <div class="tl-bar">
+      <span class="tl-title">TIMELINE</span>
+      <span class="spans" id="spans"></span>
+      <span class="dim" id="tl-hint"></span>
+    </div>
+    <div class="tl-wrap" id="tl-wrap"><canvas id="tl"></canvas><div id="tl-hover" hidden></div></div>
+  </section>
+
+  <section class="transport">
+    <div class="grp">
+      <button class="ctl" data-nav="-60" title="-1분, I-프레임 (↓)">⏮ 1m</button>
+      <button class="ctl" data-nav="-10" title="-10초, I-프레임 (←)">⏪ 10s</button>
+      <button class="ctl" data-nav="-0.5" title="-0.5초, I-프레임 (J)">◀ ½s</button>
+      <button class="ctl" data-cmd="step" data-arg="-1" title="-1프레임, 정지 (,)">◁ 1f</button>
+      <button class="ctl pp" id="btn-pp" title="PAUSE / PLAY (K, Space)">PAUSE</button>
+      <button class="ctl" data-cmd="step" data-arg="1" title="+1프레임, 정지 (.)">1f ▷</button>
+      <button class="ctl" data-nav="0.5" title="+0.5초, I-프레임 (L)">½s ▶</button>
+      <button class="ctl" data-nav="10" title="+10초, I-프레임 (→)">10s ⏩</button>
+      <button class="ctl" data-nav="60" title="+1분, I-프레임 (↑)">1m ⏭</button>
+      <button class="ctl live" id="btn-live" title="최소 delay 로 (Home)">LIVE</button>
+    </div>
+    <div class="grp">
+      <label>DELAY</label><input class="ctl" id="in-delay" size="11" placeholder="00:30:00">
+      <button class="ctl" id="btn-delay" title="이 delay 로 재생">SET</button>
+      <label>시각</label><input class="ctl" id="in-time" size="11" placeholder="14:03:22">
+      <button class="ctl" id="btn-time" title="이 시각으로 이동">GO</button>
+    </div>
+  </section>
+
+  <section class="scenes">
+    <div class="sc-bar">
+      <button class="sm ctl" id="sc-run" title="PLAYHEAD 앞뒤 ±N초 분석 ( / )">✂ SCENE</button>
+      <label>±<input class="ctl" id="sc-range" type="number" min="1" max="30" step="1" style="width:3.2em">초</label>
+      <label>threshold <input id="sc-th" type="range" min="0.05" max="0.8" step="0.01"> <span id="sc-th-v"></span></label>
+      <span id="sc-info" class="dim"></span>
+      <button class="sm" id="sc-close" title="띠 지우기">✕</button>
+    </div>
+    <div id="sc-box">
+      <canvas id="sc-canvas"></canvas>
+      <div id="sc-head" hidden></div><div id="sc-cue" hidden></div>
+      <div id="sc-hover" hidden></div>
+      <div id="sc-busy"><div class="sc-busy-bar"><i></i></div><div id="sc-busy-t"></div></div>
+      <div id="sc-empty" class="dim">/ 키 또는 ✂ SCENE · 클릭 = 그 프레임으로 이동 · 1-9 컷 · Shift+1-9 컷 직전 프레임 · Ctrl+←/→ 이전/다음 컷</div>
+    </div>
+  </section>
+
+  <section class="stats">
+    <span id="stats" class="dim"></span>
+    <button class="sm" id="btn-log">로그</button>
+  </section>
+  <pre id="log" hidden></pre>
+  <section class="sysbar" id="sysbar"></section>
+</main>
+<div id="lockbar">🔒 ON AIR — 조작 잠김 · 해제하려면 상단 [ON AIR] 버튼으로 SEARCH 모드 전환</div>
+<dialog id="sched-dlg">
+  <div class="sd-head"><b>예약 녹화</b><span class="dim">서버 시각 기준 · 매일 또는 요일 선택 · 녹화 중에 시작되면 끝 시각만 늘어남 · 진행 중 STOP = 이번 회차 중단</span></div>
+  <div class="sd-lock" id="sd-lock">🔒 ON AIR: 보기만 가능 (편집은 SEARCH 모드)</div>
+  <div id="sd-list"></div>
+  <div class="sd-row-btns"><button id="sd-add">+ 일정 추가</button></div>
+  <div class="sd-sub"><b>다가오는 회차</b></div>
+  <div id="sd-up"></div>
+  <div class="sd-foot"><span id="sd-dirty" class="dim"></span><button id="sd-cancel">닫기</button><button class="rp-go" id="sd-save">저장</button></div>
+</dialog>
+<div id="toast"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

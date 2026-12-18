@@ -1,0 +1,9 @@
+# runtime / generated (never commit)
+.venv/
+__pycache__/
+*.pyc
+playout/build/
+logs/
+run/
+# per-installation state: playout position, mode + marks, schedules, recorder state, system history
+data/
