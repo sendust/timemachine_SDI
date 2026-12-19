@@ -71,6 +71,36 @@ Web UI: `http://<host>:8400/`. Previews need MediaMTX (RTSP :8554, WebRTC :8889)
 - **Recording format** (`recorder.codec`): `intra` (default, MPEG-2 4:2:2 I-frame only, ≤100 Mb/s, ~45 GB/h,
   needed for the 1.5 s minimum delay) or `xdcam50` (long GOP 50 Mb/s, ~26 GB/h, minimum delay ~3.5 s).
 
+## Logs
+
+Each service appends to `logs/<service>.log` (run.sh and the systemd units alike). The **로그** button under the
+stats line opens the log panel:
+
+- **Filters**: sources `api` / `playout` / `recorder` (merged by time), minimum level (전체 / INFO+ / WARN+ / ERROR),
+  `status` (playout's 5 s status JSON lines, off by default), text (`a|b` = either), number of lines,
+  auto refresh (2 s; scrolling up to read stops the jump to the end). Settings are kept per browser.
+- **playout 요약 1h / 2h / 3h**: what tm-playout did in that window, from its status lines and events:
+  verdict (정상 / 주의 / 문제), underrun / late / dropped / filler / repeat / tail-drop counts (across playout
+  restarts), (re)starts, gaps in the status lines, delay and drift range, minimum buffered / queue, slowest
+  decode and seek, commands by kind, and the notable events (repeats of the same line folded into one, `×N`).
+- REST: `GET /api/v1/logs?src=api,playout,recorder&n=500&level=WARNING&q=drift|filler&status=0`,
+  `GET /api/v1/logs/summary?hours=3` (0.1 .. 24).
+
+What the services log besides commands and errors:
+
+| Service | Line | When |
+|---|---|---|
+| tm-playout | status JSON | every 5 s |
+| tm-playout | `output: N late, M dropped frame(s) …` | in a second where the card reported late / dropped frames |
+| tm-playout | `drift: delay +N frames …`, `filler …`, `underrun …`, `commit …` | as they happen |
+| tm-playout | `index: cannot read …` | the first 3 per session, then one count line per index pass |
+| tm-recorder | `health: session …, N segment(s) in 300 s (expected 300), input ok, …` | every 5 min (WARNING if the count is off by > 2 % or no signal) |
+| tm-recorder | `retention: deleted N segment(s) … in the last 10 min` | every 10 min (space-rule deletions at once) |
+| tm-recorder | `ffmpeg: …` (errors, overruns, drops, invalid / corrupt data) | at most one line per 10 s, with the number left out |
+
+tm-playout lines carry the date from this build on (older lines are dated by the summary from the file time).
+The files are not rotated: playout.log grows ~10 MB a day.
+
 ## Channel plan
 
 Set it in `timemachine.json`, `channels`. Names are as `ffmpeg -sources decklink` prints them.
@@ -89,6 +119,70 @@ Restart the service that uses the device after a change.
 (`playout.preview_shm`, `/dev/shm/tm_pgm`); no SDI loopback needed, `monitor_input` is unused and Duo (3) is free.
 `"decklink"` = SDI loopback into `monitor_input` (shows the signal after the card). The playout never waits for
 the preview: a slow or stopped preview only loses preview frames.
+
+## Configuration (`timemachine.json`)
+
+All three services read the same file (`backend/config.py`). Missing keys take the defaults below (deep
+merge), so the file only needs what differs. Relative paths are relative to the project folder; another file
+can be used with `TM_CONFIG=/path/file.json`. Nothing is reloaded live: restart the services in the
+"restart" column after a change (`./run.sh restart <service>`). Restarting **playout** drops the SDI output
+for ~1.5 s; recorder restarts leave a few seconds' gap in the recording; api restarts do not touch the air.
+
+Current file on this system:
+
+```json
+{
+  "system": { "name": "MAIN", "role": "main" },
+  "http": { "host": "0.0.0.0", "port": 8400 },
+  "storage": { "root": "/mnt/raid0_old/timeshift", "retention_hours": 3.0, "keep_free_gb": 900 },
+  "channels": { "record_input": "DeckLink Duo (1)", "playout_output": "DeckLink Duo (2)", "monitor_input": "DeckLink Duo (3)" },
+  "playout": { "min_delay": 1.5, "max_delay": 10800, "start_delay": 10, "filler": "hold", "freeze": "field" },
+  "preview": { "enabled": true, "rtsp_base": "rtsp://127.0.0.1:8554", "webrtc_port": 8889, "input_path": "tm_in", "pgm_path": "tm_pgm" },
+  "peer": { "url": "", "mirror": false },
+  "ui": { "direct_seek": false, "scene_seconds": 5 }
+}
+```
+
+| Key | Default | Meaning | Restart |
+|---|---|---|---|
+| `system.name` | `"MAIN"` | Name in the UI header and browser title | api |
+| `system.role` | `"main"` | `main` / `backup`, informative | api |
+| `http.host`, `http.port` | `"0.0.0.0"`, `8400` | Web UI and REST API | api |
+| `osc.enabled` | `true` | OSC control ([docs/OSC_PROTOCOL.md](docs/OSC_PROTOCOL.md)) | api |
+| `osc.host`, `osc.listen_port` | `"0.0.0.0"`, `8401` | Commands in (UDP) | api |
+| `osc.send_port` | `8402` | Feedback out, to the sender's address (or the port given in `/subscribe`) | api |
+| `data_dir` | `"data"` | `ui.json` (mode, marks), `schedules.json`, `sys_hist.json`, state files | all |
+| `storage.root` | `/mnt/raid0_old/timeshift` | Recording path, one folder per session | all |
+| `storage.retention_hours` | `3.0` | Recordings older than this are deleted; `0` = no age limit | recorder |
+| `storage.keep_free_gb` | `900` | Free space to keep: below it the oldest recordings go first (never what the playout still has to play, never the last 10 min). Old name `min_free_gb` is still read | recorder |
+| `channels.record_input` | `DeckLink Duo (1)` | SDI input recorded (names as `ffmpeg -sources decklink` lists them) | recorder |
+| `channels.playout_output` | `DeckLink Duo (2)` | SDI output of the timeshifted program | playout |
+| `channels.monitor_input` | `DeckLink Duo (3)` | Loopback of the output, used only with `preview.pgm_source` `"decklink"`; `""` = none | api |
+| `recorder.codec` | `"intra"` | `intra` = MPEG-2 4:2:2 I-frame only (~45 GB/h, needed for the 1.5 s minimum delay); `xdcam50` = long GOP 50 Mb/s (~26 GB/h, minimum delay ~3.5 s) | recorder |
+| `recorder.video_bitrate` | `"100M"` | `intra` only (`xdcam50` is always 50M) | recorder |
+| `recorder.threads` | `8` | Encoder threads | recorder |
+| `recorder.default_minutes` | `120` | START button: recording length | recorder |
+| `recorder.extend_minutes` | `10` | +10 button | recorder |
+| `recorder.stall_sec` | `8` | No new segment for this long → ffmpeg restarted (20 s before the first one) | recorder |
+| `recorder.retry_sec` | `[2, 3, 5, 8, 10]` | Wait before each restart attempt (last value repeats) | recorder |
+| `recorder.socket`, `recorder.state` | `run/recorder.sock`, `data/recorder.state` | Control socket, resume state | recorder, api |
+| `playout.min_delay` | `2.0` (here `1.5`) | Shortest delay, LIVE goes here (s). 1.5 needs `intra` | playout, api |
+| `playout.max_delay` | `10800.0` | Longest delay = how far back scrubbing goes (s); keep it equal to `retention_hours` | playout, api |
+| `playout.start_delay` | `10.0` | Delay at the very first start (later starts restore the last state) | playout |
+| `playout.filler` | `"hold"` | Nothing to show (gap, underrun): `hold` = last picture, `black` | playout |
+| `playout.freeze` | `"field"` | Paused picture: `field` (one field line-doubled, no flicker) / `frame` | playout |
+| `playout.preroll`, `playout.lead` | `5`, `6` | Frames handed to the card ahead / prepared in the queue. Lower = faster response, less margin | playout |
+| `playout.decoders` | `2` | Segment decode threads (plus one for seeks only) | playout |
+| `playout.preview_shm` | `/dev/shm/tm_pgm` | Shared memory of the PLAYHEAD preview (`pgm_source` `"playout"`) | playout, api |
+| `playout.binary`, `.socket`, `.state` | `playout/build/tm-playout`, `run/playout.sock`, `data/playout.state` | Program, control socket, last rate/delay/position | playout, api |
+| `preview.enabled` | `true` | Web previews (MediaMTX must run). They never touch the air path | recorder, api |
+| `preview.rtsp_base` | `rtsp://127.0.0.1:8554` | MediaMTX RTSP in | recorder, api |
+| `preview.webrtc_port` | `8889` | MediaMTX WebRTC (WHEP) port the browser uses | api |
+| `preview.input_path`, `preview.pgm_path` | `tm_in`, `tm_pgm` | MediaMTX paths of INPUT and PLAYHEAD | recorder / api |
+| `preview.pgm_source` | `"playout"` | PLAYHEAD preview: `playout` = frames the playout hands to the card (no SDI needed); `decklink` = loopback into `monitor_input` | playout, api |
+| `peer.url`, `peer.mirror` | `""`, `false` | Backup system to repeat operator commands on (see Main / Backup) | api |
+| `ui.scene_seconds` | `5` | SCENE analysis: ± seconds around the playhead | api |
+| `ui.direct_seek` | `false` | Reserved, not used by the current UI | — |
 
 ## Freezing updates (on-air machines)
 

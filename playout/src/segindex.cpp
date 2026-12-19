@@ -135,6 +135,11 @@ void SegIndex::poll_session(Session& s) {
     if (sscanf(line.c_str() + comma + 1, "%lf,%lf", &t1, &t2) == 2) add_segment(s, line.substr(0, comma), t1, t2);
   }
   s.csv_off += pos;
+  if (s.unreadable > s.unreadable_logged) {
+    logf("index: %s: %lld segment(s) unreadable so far (missing files, probably deleted by retention)",
+         s.dir.c_str(), (long long)s.unreadable);
+    s.unreadable_logged = s.unreadable;
+  }
 }
 
 void SegIndex::add_segment(Session& s, const std::string& name, double t1, double t2) {
@@ -147,7 +152,10 @@ void SegIndex::add_segment(Session& s, const std::string& name, double t1, doubl
   bool probe = s.first_pts < 0 || !s.have_c || s.lines % 600 == 0;
   int64_t raw = 0;
   int n = 0;
-  if (probe && !probe_ts(path, raw, n, s.first_pts < 0)) { logf("index: cannot read %s", path.c_str()); return; }
+  if (probe && !probe_ts(path, raw, n, s.first_pts < 0)) {
+    if (++s.unreadable <= 3) { logf("index: cannot read %s", path.c_str()); s.unreadable_logged = s.unreadable; }
+    return;   // more than 3: poll_session logs one count line per pass
+  }
   if (s.first_pts < 0) {
     if (t1 < 0.5) {   // line 1 = frame 0
       s.first_pts = raw;

@@ -32,7 +32,8 @@ void logf(const char* fmt, ...) {
   struct tm tm;
   localtime_r(&ts.tv_sec, &tm);
   std::lock_guard<std::mutex> lk(g_log_mu);
-  fprintf(stderr, "%02d:%02d:%02d.%03ld %s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec / 1000000, buf);
+  fprintf(stderr, "%04d-%02d-%02d %02d:%02d:%02d.%03ld %s\n", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+          tm.tm_hour, tm.tm_min, tm.tm_sec, ts.tv_nsec / 1000000, buf);
 }
 }  // namespace tmp
 
@@ -189,9 +190,18 @@ int main(int argc, char** argv) {
   if (!e.open()) return 1;
   std::thread srv([&] { serve(e, c.socket); });
   int tick = 0;
+  uint64_t late0 = 0, dropped0 = 0;
   while (!g_stop) {
     usleep(200000);
     if (++tick % 25 == 0) logf("%s", status_json(e).c_str());   // every 5 s
+    if (tick % 5 == 0) {   // once a second: late / dropped frames as events (the card callback must not log)
+      Status s = e.status();
+      if (s.late > late0 || s.dropped > dropped0)
+        logf("output: %lld late, %lld dropped frame(s) in the last second (total %lld late, %lld dropped)",
+             (long long)(s.late - late0), (long long)(s.dropped - dropped0), (long long)s.late, (long long)s.dropped);
+      late0 = s.late;
+      dropped0 = s.dropped;
+    }
   }
   srv.join();
   e.close();

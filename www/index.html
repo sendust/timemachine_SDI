@@ -113,7 +113,26 @@
     <span id="stats" class="dim"></span>
     <button class="sm" id="btn-log">로그</button>
   </section>
-  <pre id="log" hidden></pre>
+  <section id="logp" hidden>
+    <div class="log-bar">
+      <label class="src-api"><input type="checkbox" data-src="api" checked> api</label>
+      <label class="src-playout"><input type="checkbox" data-src="playout" checked> playout</label>
+      <label class="src-recorder"><input type="checkbox" data-src="recorder" checked> recorder</label>
+      <select id="log-level" title="최소 레벨">
+        <option value="">전체</option><option value="INFO">INFO+</option>
+        <option value="WARNING">WARN+</option><option value="ERROR">ERROR</option>
+      </select>
+      <label title="playout 5초 상태 JSON 줄"><input type="checkbox" id="log-status"> status</label>
+      <input id="log-q" placeholder="텍스트 필터 (a|b = 둘 중 하나)" spellcheck="false">
+      <select id="log-n" title="줄 수"><option>200</option><option selected>500</option><option>1000</option><option>3000</option></select>
+      <label><input type="checkbox" id="log-follow" checked> 자동 갱신</label>
+      <span class="log-sp"></span>
+      <span class="dim">playout 요약</span>
+      <button class="sm" data-sum="1">1h</button><button class="sm" data-sum="2">2h</button><button class="sm" data-sum="3">3h</button>
+    </div>
+    <div id="log-sum" hidden></div>
+    <div id="log"></div>
+  </section>
   <section class="sysbar" id="sysbar"></section>
 </main>
 <div id="lockbar">🔒 ON AIR — 조작 잠김 · 해제하려면 상단 [ON AIR] 버튼으로 SEARCH 모드 전환</div>

@@ -187,6 +187,7 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
 
 - `/api/v1/events`(SSE): playout 5 Hz, recorder/sys 1 Hz.
 - `/api/v1/playout/{verb}`: 감사 로그가 남는다. `peer.mirror`가 켜져 있으면 Backup에도 같은 명령을 보낸다(헤더 `x-tm-mirror`로 반복 전송을 막는다).
+- `/api/v1/logs`, `/api/v1/logs/summary` (`backend/logs.py`): 세 서비스의 `logs/*.log`를 끝에서부터 읽어 시간순으로 합치고 거른다(레벨·텍스트·status 줄). playout 줄은 레벨이 없어 문구로 정한다. 요약은 지난 N시간의 status JSON 카운터(재시작으로 줄면 그 값부터 다시 더함)와 이벤트를 모은다. 3시간 ≈ 0.05 s.
 - `/api/v1/scenes`: playhead-scene-audio-strip 스킬(sendust_player_allnew `scenes.py`/`scenes.js`)을 적용했다.
   - 분석 기준은 CUE(없으면 송출 위치)이고 앞뒤 ±N초를 본다.
   - idx 구간의 세그먼트를 concat해서 **프레임을 센다**(첫 세그먼트의 first idx부터).

@@ -68,6 +68,8 @@ class SegIndex {
     std::vector<double> off_samples;   // end - idx_of_time(mtime) for the first segments
     bool have_off0 = false;
     double off0 = 0;
+    int64_t unreadable = 0;      // segments in its csv that could not be probed (deleted by retention?)
+    int64_t unreadable_logged = 0;
   };
   void loop();
   void scan_dirs();

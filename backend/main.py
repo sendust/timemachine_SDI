@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, frames, osc, pgmtap, scenes, schedule, sysinfo
+from . import config, frames, logs, osc, pgmtap, scenes, schedule, sysinfo
 from .common import FPS, RING, setup_logging, sock_call
 
 log = setup_logging("api")
@@ -688,8 +688,22 @@ async def scenes_api(b: ScenesReq):
 
 
 @api.get("/api/v1/logs")
-async def logs(n: int = 300):
-    return {"lines": list(RING.ring)[-n:]}
+async def get_logs(src: str = "api,playout,recorder", n: int = 300, level: str = "", q: str = "",
+                   status: bool = False):
+    """Newest lines of the service logs (logs/<src>.log), merged by time and filtered: level = minimum
+    level (INFO, WARNING, ERROR), q = text ('a|b' = either), status = include playout status JSON."""
+    n = min(max(n, 1), 5000)
+    srcs = [s for s in src.split(",") if s in logs.SOURCES]
+    lines = await asyncio.to_thread(logs.tail, srcs, n, level, q, status)
+    if not lines and "api" in srcs and not logs.log_path("api").exists():   # no log file: this process's ring
+        lines = list(RING.ring)[-n:]
+    return {"lines": lines}
+
+
+@api.get("/api/v1/logs/summary")
+async def get_log_summary(hours: float = 1.0):
+    """What tm-playout did in the last `hours` (0.1 .. 24): counters, delay/drift range, events."""
+    return await asyncio.to_thread(logs.summary, hours)
 
 
 @api.get("/")

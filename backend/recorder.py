@@ -29,10 +29,14 @@ import time
 from pathlib import Path
 
 from . import config, schedule
-from .common import sock_call, setup_logging
+from .common import FPS, sock_call, setup_logging
 
 log = setup_logging("recorder")
 F_SETPIPE_SZ = 1031
+HEALTH_SEC = 300      # recorder health line interval
+SEG_FRAMES = 30       # frames per segment (ffmpeg -segment_time)
+# ffmpeg stderr lines worth a (rate-limited) warning in the log
+FF_WARN = ("rror", "overrun", "dropp", "Dropp", "Past duration", "Non-monotonic", "Invalid", "corrupt")
 
 
 def ffmpeg_args(cfg: dict, t0: int) -> list[str]:
@@ -105,6 +109,8 @@ class Recorder:
         self.stderr = collections.deque(maxlen=200)
         self.disk = {"free_gb": 0.0, "total_gb": 0.0}
         self._space_log = self._short_log = 0.0
+        self._ret_n, self._ret_bytes, self._ret_t = 0, 0, time.time()   # age-rule deletions, logged per 10 min
+        self._ff_t, self._ff_quiet = 0.0, 0                               # ffmpeg warning rate limit
         self.oldest = 0.0
         self.lock = asyncio.Lock()
 
@@ -215,8 +221,17 @@ class Recorder:
                 if self.no_signal:
                     log.info("input: signal returned")
                 self.no_signal = False
-            elif "wait_for_ntp" in s or "rror" in s:
+            elif "wait_for_ntp" in s:
                 log.info("ffmpeg: %s", s)
+            elif any(k in s for k in FF_WARN):
+                # at most one line per 10 s: a burst of the same warning must not flood the log
+                now = time.time()
+                if now - self._ff_t >= 10:
+                    more = f" (+{self._ff_quiet} more in the last {now - self._ff_t:.0f} s)" if self._ff_quiet else ""
+                    log.warning("ffmpeg: %s%s", s, more)
+                    self._ff_t, self._ff_quiet = now, 0
+                else:
+                    self._ff_quiet += 1
 
     async def _stop_proc(self, why: str):
         p = self.proc
@@ -279,9 +294,14 @@ class Recorder:
         except OSError:
             size = 0
         if size != self.csv_size:
+            try:   # one line per closed segment
+                with open(self.session / "index.csv", "rb") as f:
+                    f.seek(self.csv_size)
+                    self.segments += f.read(size - self.csv_size).count(b"\n") if size > self.csv_size else 1
+            except OSError:
+                self.segments += 1
             self.csv_size = size
             self.last_seg_t = time.time()
-            self.segments += 1
         grace = 20 if self.segments == 0 else self.rc["stall_sec"]
         if time.time() - self.last_seg_t > grace:
             log.warning("AUTO-RESTART: no new segment for %.0f s", time.time() - self.last_seg_t)
@@ -327,10 +347,18 @@ class Recorder:
                         keep / 1e9, keep / st.total * 100)
         n, freed, oldest, short = await asyncio.to_thread(self._delete_old, cutoff, need, floor, self.session)
         self.oldest = oldest
-        if n:
-            log.info("retention: deleted %d segment(s), %.1f GB (%s)", n, freed / 1e9,
-                     "free space" if freed and need > 0 else
-                     "older than " + time.strftime("%H:%M:%S", time.localtime(cutoff)))
+        if n and need > 0:   # space rule: rare, always worth a line
+            log.info("retention: deleted %d segment(s), %.1f GB (free space)", n, freed / 1e9)
+        elif n:              # age rule: ~10 segments every pass, summed into one line per 10 min
+            self._ret_n += n
+            self._ret_bytes += freed
+        if self._ret_n and now - self._ret_t >= 600:
+            log.info("retention: deleted %d segment(s), %.1f GB in the last %.0f min (older than %s)",
+                     self._ret_n, self._ret_bytes / 1e9, (now - self._ret_t) / 60,
+                     time.strftime("%H:%M:%S", time.localtime(cutoff)))
+            self._ret_n, self._ret_bytes, self._ret_t = 0, 0, now
+        elif not self._ret_n:
+            self._ret_t = now
         if short and now - self._short_log > 300:
             self._short_log = now
             log.warning("disk: still %.1f GB below keep_free_gb, the rest is protected "
@@ -360,6 +388,34 @@ class Recorder:
             if oldest:
                 break
         return n, freed, oldest, short
+
+    # ---- health line every 5 min (read by the log summary) ------------------------------------------
+    async def health(self):
+        seg0, t0 = self.segments, time.time()
+        while True:
+            await asyncio.sleep(HEALTH_SEC)
+            now = time.time()
+            segs, dt = self.segments - seg0, now - t0
+            if segs < 0:   # a new session started in between
+                segs = self.segments
+            seg0, t0 = self.segments, now
+            d = self.disk
+            disk = f"disk free {d.get('free_gb', 0):.0f} GB, oldest kept " + \
+                (time.strftime("%m-%d %H:%M", time.localtime(self.oldest)) if self.oldest else "-")
+            running = self.proc is not None and self.proc.returncode is None
+            if not self.wanted:
+                log.info("health: not recording (stopped), %s", disk)
+                continue
+            if not running:
+                log.warning("health: recording wanted but ffmpeg is not running (%s), %s",
+                            self.last_error or "starting", disk)
+                continue
+            expect = dt * FPS / SEG_FRAMES
+            bad = self.no_signal or segs < expect * 0.98 or segs > expect * 1.02
+            (log.warning if bad else log.info)(
+                "health: session %s, %d segment(s) in %.0f s (expected %.0f), input %s, restarts %d, %s",
+                self.session.name if self.session else "-", segs, dt, expect,
+                "NO SIGNAL" if self.no_signal else "ok", self.restarts, disk)
 
     # ---- control ---------------------------------------------------------------------------------
     def status(self) -> dict:
@@ -460,7 +516,8 @@ async def main():
     loop = asyncio.get_running_loop()
     for s in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(s, stop.set)
-    tasks = [asyncio.create_task(rec.supervise()), asyncio.create_task(rec.retention())]
+    tasks = [asyncio.create_task(rec.supervise()), asyncio.create_task(rec.retention()),
+             asyncio.create_task(rec.health())]
     await stop.wait()
     for t in tasks:
         t.cancel()

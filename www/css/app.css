@@ -38,7 +38,7 @@ main { display: grid; grid-template-columns: 1fr 1fr 380px; gap: 10px; padding: 
 .timeline { grid-column: 1 / 3; grid-row: 2; }
 .transport { grid-column: 1 / 3; grid-row: 3; }
 .scenes { grid-column: 1 / 3; grid-row: 4 / 6; }
-.stats, #log, .sysbar { grid-column: 1 / 4; }
+.stats, #logp, .sysbar { grid-column: 1 / 4; }
 
 .pv { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .pv-head { display: flex; gap: 8px; align-items: center; padding: 5px 9px; font-size: 12px; border-bottom: 1px solid var(--line); }
@@ -109,7 +109,38 @@ main { display: grid; grid-template-columns: 1fr 1fr 380px; gap: 10px; padding: 
 
 .stats { display: flex; gap: 10px; align-items: center; }
 .stats #stats { flex: 1; }
-#log { background: #070a0d; border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 300px; overflow: auto; font: 12px var(--mono); margin: 0; }
+/* ---- log panel ---- */
+#logp { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px 8px; }
+.log-bar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; margin-bottom: 6px; }
+.log-bar label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.log-bar #log-q { flex: 0 1 240px; }
+.log-bar .log-sp { flex: 1; }
+.log-bar button[data-sum].on { background: #1f6feb; color: #fff; }
+#log { background: #070a0d; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; height: 340px; resize: vertical;
+  overflow: auto; font: 12px/1.45 var(--mono); }
+#log .ln { white-space: pre-wrap; word-break: break-all; }
+#log .ln .t { color: var(--dim); }
+#log .ln .s { display: inline-block; width: 9ch; }
+.src-api, #log .s-api { color: #8ab4f8; } .src-playout, #log .s-playout { color: #c792ea; } .src-recorder, #log .s-recorder { color: #7fd1b9; }
+#log .l-WARNING .m { color: var(--warn); } #log .l-ERROR .m, #log .l-CRITICAL .m { color: var(--bad); }
+#log .l-STATUS .m { color: #56636f; }
+#log .empty { color: var(--dim); padding: 6px; }
+#log-sum { background: #070a0d; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 12px; }
+#log-sum .sum-h { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+#log-sum .sum-h b { font-size: 13px; }
+#log-sum .v { padding: 1px 8px; border-radius: 3px; font-weight: 700; }
+#log-sum .v.ok { background: #16391f; color: var(--ok); } #log-sum .v.warn { background: #3d3112; color: var(--warn); }
+#log-sum .v.bad { background: #4a1717; color: #ff9d97; }
+#log-sum .sum-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 16px; font-family: var(--mono); }
+#log-sum .sum-g span { color: var(--dim); }
+#log-sum .sum-x { margin-top: 6px; font-family: var(--mono); }
+#log-sum .sum-ev { margin-top: 6px; max-height: 180px; overflow: auto; font: 12px/1.45 var(--mono); }
+#log-sum .sum-ev .l-WARNING { color: var(--warn); } #log-sum .sum-ev .l-ERROR { color: var(--bad); }
+#log-sum .sum-ev .n { color: var(--dim); }
+#log-sum .warn { color: var(--warn); } #log-sum .bad { color: var(--bad); }
+.log-bar #log-q, .log-bar select { padding: 3px 6px; font: 12px var(--mono); background: #0e1318; color: var(--fg);
+  border: 1px solid var(--line); border-radius: 4px; }
+#btn-log.on { background: #1f6feb; color: #fff; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1f2833; border: 1px solid var(--line);
   padding: 8px 16px; border-radius: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
@@ -161,7 +192,7 @@ body.locked #lockbar { display: block; }
 
 @media (max-width: 1100px) {
   main { grid-template-columns: 1fr; }
-  .previews, .onair, .recp, .marks, .timeline, .transport, .scenes, .stats, #log, .sysbar { grid-column: 1; grid-row: auto; }
+  .previews, .onair, .recp, .marks, .timeline, .transport, .scenes, .stats, #logp, .sysbar { grid-column: 1; grid-row: auto; }
 }
 
 /* ---- scrub stills over the PLAYHEAD pane ---- */

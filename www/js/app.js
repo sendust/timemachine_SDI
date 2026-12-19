@@ -13,6 +13,7 @@ import { $, $$, FPS, api, toast, store, fmtClock, fmtDur, parseDelay, parseClock
 import { Preview } from "./preview.js";
 import { Scenes } from "./scenes.js";
 import { RecPanel } from "./rec.js";
+import { Logs } from "./logs.js";
 
 const SPANS = [[300, "5분"], [900, "15분"], [1800, "30분"], [3600, "1시간"], [7200, "2시간"], [10800, "3시간"]];
 const S = {
@@ -703,18 +704,7 @@ maskTC($("#in-delay"));
 maskTC($("#in-time"));
 $("#in-delay").onkeydown = e => { if (e.key === "Enter") $("#btn-delay").click(); };
 $("#in-time").onkeydown = e => { if (e.key === "Enter") $("#btn-time").click(); };
-let logT = null;
-$("#btn-log").onclick = () => {
-  const el = $("#log");
-  el.hidden = !el.hidden;
-  clearInterval(logT);
-  const load = async () => {
-    const { lines } = await api("logs?n=200");
-    el.textContent = lines.map(l => `${new Date(l.t * 1000).toTimeString().slice(0, 8)} ${l.lvl[0]} ${l.src}: ${l.msg}`).join("\n");
-    el.scrollTop = el.scrollHeight;
-  };
-  if (!el.hidden) { load(); logT = setInterval(load, 2000); }
-};
+Logs.init();
 
 // ---- keys (SEARCH only) -----------------------------------------------------------------------------
 //   ↑/↓ ±1 min · ←/→ ±10 s · J/L ±0.5 s (all I-frame) · ,/. ±1 frame · K or Space play/pause
