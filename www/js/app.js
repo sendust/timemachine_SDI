@@ -559,6 +559,17 @@ function renderMarks() {
   $("#mk-count").textContent = S.marks.length ? ` ${S.marks.length}` : "";
   if (!S.marks.length) { list.innerHTML = `<div class="dim mk-empty">마크 없음 · SEARCH 모드에서 M 또는 + MARK</div>`; return; }
   const dis = locked() ? "disabled" : "";
+  // same marks in the same order: patch the rows in place. Rebuilding (innerHTML) between a button's
+  // mousedown and mouseup (focusout fires right on mousedown) removes the pressed button and the click is lost.
+  const rows = $$("#mk-list .mk");
+  if (rows.length === S.marks.length && rows.every((r, i) => +r.dataset.id === S.marks[i].id)) {
+    rows.forEach((r, i) => {
+      const inp = r.querySelector(".mk-text");
+      if (inp !== document.activeElement && inp.value !== S.marks[i].text) inp.value = S.marks[i].text;
+      for (const el of r.querySelectorAll("input, button")) el.disabled = !!dis;
+    });
+    return updateMarkTimes();
+  }
   list.innerHTML = S.marks.map((m, i) => `
     <div class="mk" data-id="${m.id}">
       <span class="mk-n">${i + 1}</span>
@@ -632,7 +643,9 @@ $("#mk-list").addEventListener("change", e => {   // text: saved on Enter / leav
 $("#mk-list").addEventListener("keydown", e => {
   if (e.target.matches(".mk-text") && (e.key === "Enter" || e.key === "Escape")) e.target.blur();
 });
-$("#mk-list").addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.matches?.(".mk-text")) renderMarks(); }, 0));
+$("#mk-list").addEventListener("focusout", e => {   // leaving a memo field: show what other browsers changed meanwhile
+  if (e.target.matches(".mk-text")) setTimeout(() => { if (!document.activeElement?.matches?.(".mk-text")) renderMarks(); }, 0);
+});
 
 // ---- buttons ---------------------------------------------------------------------------------------
 $("#mode").onclick = () => setMode(S.mode === "onair" ? "search" : "onair");

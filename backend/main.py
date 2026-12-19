@@ -368,6 +368,15 @@ async def lifespan(app):
 api = FastAPI(title="timemachine", lifespan=lifespan)
 
 
+@api.middleware("http")
+async def revalidate_static(request: Request, call_next):
+    """JS / CSS: the browser asks every time (ETag -> 304), so a new build is never run as a stale copy."""
+    r = await call_next(request)
+    if request.url.path.endswith((".js", ".css")):
+        r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
 # ---- REST ---------------------------------------------------------------------------------------------
 def ui_config() -> dict:
     pv = CFG["preview"]
