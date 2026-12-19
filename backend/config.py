@@ -57,6 +57,7 @@ DEFAULTS = {
         "preroll": 5,
         "lead": 6,
         "decoders": 2,
+        "preview_shm": "/dev/shm/tm_pgm",   # PGM preview tap (preview.pgm_source "playout")
     },
     # previews go through MediaMTX (RTSP in, WebRTC/WHEP out); they never touch the air path
     "preview": {
@@ -65,6 +66,9 @@ DEFAULTS = {
         "webrtc_port": 8889,
         "input_path": "tm_in",
         "pgm_path": "tm_pgm",
+        # PLAYHEAD preview: "playout" = the frames tm-playout hands to the card (shared memory, no SDI
+        # needed); "decklink" = SDI loopback into channels.monitor_input
+        "pgm_source": "playout",
     },
     # main/backup: forward operator commands to the other system (not frame-accurate)
     "peer": {"url": "", "mirror": False},

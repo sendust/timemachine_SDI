@@ -23,6 +23,9 @@ def main():
             "--delay", str(p["start_delay"]),
             "--filler", p["filler"], "--freeze", p["freeze"],
             "--preroll", str(p["preroll"]), "--lead", str(p["lead"]), "--decoders", str(p["decoders"])]
+    pv = cfg["preview"]
+    if pv["enabled"] and pv["pgm_source"] == "playout" and p.get("preview_shm"):
+        args += ["--preview-shm", p["preview_shm"]]
     print("exec", " ".join(args), file=sys.stderr, flush=True)
     os.execv(binary, args)
 

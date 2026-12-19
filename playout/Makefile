@@ -7,7 +7,7 @@ CXXFLAGS ?= -O2 -g
 CXXFLAGS += -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -I/usr/local/include -I$(SDK)
 LDLIBS   := $(shell $(PKG) --static --libs $(AVLIBS)) -ldl -pthread
 
-SRC := src/main.cpp src/engine.cpp src/decoder.cpp src/segindex.cpp src/tail.cpp
+SRC := src/main.cpp src/engine.cpp src/decoder.cpp src/segindex.cpp src/tail.cpp src/pgmshm.cpp
 OBJ := $(SRC:src/%.cpp=build/%.o) build/DeckLinkAPIDispatch.o
 
 all: build/tm-playout

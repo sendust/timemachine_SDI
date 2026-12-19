@@ -74,6 +74,40 @@ export function parseDur(s) {
   return isFinite(sec) ? sec : null;
 }
 
+// Timecode-style entry: digits only, separators come by themselves, filled from the left:
+// 1 4 0 3 2 2 1 5 -> "14:03:22;15" (HH:MM:SS;FF). Typed ":" ";" "." are dropped (they appear anyway);
+// paste works too. The caret stays after the same digit when editing in the middle.
+export function maskTC(el) {
+  const fmt = d => d.replace(/^(\d{2})(\d{2})(\d{2})(\d)/, "$1:$2:$3;$4")
+                    .replace(/^(\d{2})(\d{2})(\d)/, "$1:$2:$3")
+                    .replace(/^(\d{2})(\d)/, "$1:$2");
+  el.setAttribute("inputmode", "numeric");
+  el.setAttribute("maxlength", "11");
+  el.addEventListener("input", () => {
+    const v = el.value, caret = el.selectionStart ?? v.length;
+    const before = v.slice(0, caret).replace(/\D/g, "").length;
+    const digits = v.replace(/\D/g, "").slice(0, 8);
+    const out = fmt(digits);
+    if (out === v) return;
+    el.value = out;
+    let pos = 0, seen = 0;   // just after the before-th digit
+    while (pos < out.length && seen < before) { if (/\d/.test(out[pos])) seen++; pos++; }
+    el.setSelectionRange(pos, pos);
+  });
+}
+
+// delay field: "HH:MM:SS;FF" filled from the left ("00:30" = 30 min), any field may be short;
+// digits alone, up to 2 (no separator yet) = seconds ("90" = 90 s)
+export function parseDelay(s) {
+  s = String(s).trim();
+  if (!/^\d+([:;]\d*){0,3}$/.test(s)) return null;
+  const f = s.split(/[:;]/).map(x => (x === "" ? 0 : parseInt(x, 10)));
+  if (f.length === 1) return f[0];
+  const [h, m = 0, sec = 0, fr = 0] = f;
+  if (m > 59 || sec > 59 || fr >= Math.round(FPS)) return null;
+  return h * 3600 + m * 60 + sec + fr / FPS;
+}
+
 // "HH:MM:SS[.ff]" today (or yesterday if that is in the future) -> unix time
 export function parseClock(s) {
   const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:[.:;](\d{1,2}))?$/.exec(String(s).trim());

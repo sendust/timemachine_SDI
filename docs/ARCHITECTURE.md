@@ -26,7 +26,9 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
                                                               ▼
                               tm-playout (C++, DeckLink SDK 12.4 + 정적 ffmpeg libav)  ◄─ unix socket
                                                               │
- SDI OUT ◄────────────────── [Duo (2)] ──(루프백)──► [Duo (3)] ─► tm-api 의 ffmpeg ─► MediaMTX tm_pgm
+ SDI OUT ◄────────────────── [Duo (2)]
+                              tm-playout ─(공유 메모리 /dev/shm/tm_pgm, 640×360 + 8ch)─► tm-api 의 ffmpeg ─► MediaMTX tm_pgm
+                              (pgm_source "decklink"이면 예전처럼 [Duo (2)] ─루프백─► [Duo (3)] ─► ffmpeg)
                               tm-api (FastAPI :8400): REST/SSE, 장면 분석, Backup 명령 미러, 웹 UI(www/)
 ```
 
@@ -192,7 +194,17 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
   - 오디오 peak는 ch1+2, `-copyts`, 기준 0 = 첫 비디오 pts다.
 - 프리뷰: MediaMTX WHEP.
   - INPUT: 녹화 ffmpeg의 tee 출력.
-  - PGM RETURN: Duo (3) 루프백이므로 실제 송출 신호다.
+  - PLAYHEAD(`preview.pgm_source`):
+    - `playout`(기본): tm-playout이 카드에 넘기는 프레임을 그대로 쓴다(`playout/src/pgmshm.*`, `backend/pgmtap.py`).
+      - playout의 `schedule_one()`이 매 프레임 참조 하나를 더 잡아 큐(최대 3, 넘치면 가장 오래된 것을 버림)에 넣는다.
+        별도 스레드가 잠금 밖에서 top field 640×360 UYVY와 8ch 오디오를 공유 메모리 링(16 슬롯, seqlock)에 쓴다. 송출은 기다리지 않는다.
+      - tm-api는 링을 읽어 파이프 2개(영상 raw, 오디오 s32le)로 ffmpeg에 넘긴다. 파이프마다 쓰기 스레드를 따로 둔다
+        (쓰기 스레드 하나일 때 ffmpeg가 다른 입력을 기다리는 동안 서로 막혔다). 인코더가 3 s 넘게 밀리면 프리뷰 프레임만 버린다.
+      - playout이 0.5 s 넘게 아무것도 쓰지 않으면(재시작 등) 마지막 그림과 무음을 29.97로 채워 스트림을 유지한다.
+      - 보이는 것: 홀드, 정지, 스텝, 필러까지 송출과 같다. 카드 이후(BNC로 나간 신호)는 확인하지 못한다.
+      - 시험(Duo (4) 테스트 체인): 30 fps 끊김 없음, 오디오 정상, playout 재시작 뒤 자동 복귀.
+        송출 프로세스 CPU 증가 약 1%(코어 0.82 → 0.83), 리더 약 4%, 인코더 약 19%(코어 기준).
+    - `decklink`: Duo (3) 루프백. 카드에서 실제로 나간 신호다.
   - 각각 640×360(top field)이고 ch1/2 dBFS 미터를 붙인다.
 - **모드**(`data/ui.json`, 모든 클라이언트와 Backup이 공유, 상단 버튼으로 전환):
   - **ON AIR**: 모드 전환 버튼 말고는 아무것도 동작하지 않는다.

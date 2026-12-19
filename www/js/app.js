@@ -9,7 +9,7 @@
 // the playout and the exact frame's still covers the pane until the real PGM RETURN has caught up (the
 // return path is decode + DeckLink loop + WebRTC: ~0.5-0.8 s). Every jump (marks, GO, SCENE, step) gets
 // the same instant still.
-import { $, $$, FPS, api, toast, store, fmtClock, fmtDur, parseDur, parseClock, timeOfIdx, idxOfTime } from "./util.js";
+import { $, $$, FPS, api, toast, store, fmtClock, fmtDur, parseDelay, parseClock, maskTC, timeOfIdx, idxOfTime } from "./util.js";
 import { Preview } from "./preview.js";
 import { Scenes } from "./scenes.js";
 import { RecPanel } from "./rec.js";
@@ -108,7 +108,8 @@ function init(cfg) {
   if (cfg.preview.enabled) {
     const u = p => `${location.protocol}//${location.hostname}:${cfg.preview.port}/${p}/whep`;
     new Preview($("#pv-in"), { url: u(cfg.preview.input), label: `INPUT · ${cfg.channels.record_input}` });
-    new Preview($("#pv-pgm"), { url: u(cfg.preview.pgm), label: `PLAYHEAD (PGM RETURN) · ${cfg.channels.monitor_input || "—"}` });
+    new Preview($("#pv-pgm"), { url: u(cfg.preview.pgm), label: cfg.preview.pgm_source === "playout" ? "PLAYHEAD · playout 출력 프레임"
+      : `PLAYHEAD (PGM RETURN) · ${cfg.channels.monitor_input || "—"}` });
   }
   still.mount();
   for (const id of ["pv-in", "pv-pgm"]) resizablePane($(`#${id}`));
@@ -684,8 +685,8 @@ function goLive() {
 }
 $("#btn-live").onclick = goLive;
 $("#btn-delay").onclick = () => {
-  const s = parseDur($("#in-delay").value);
-  if (s == null) return toast("delay 형식: 00:30:00 또는 초", "err");
+  const s = parseDelay($("#in-delay").value);
+  if (s == null) return toast("delay: 숫자만 입력 (시분초프레임 → 00:30:00;00, 두 자리까지는 초)", "err");
   if (!locked()) aim(clamp(liveIdx() - s * FPS));
   nav.target = null;
   still.hide();
@@ -694,10 +695,12 @@ $("#btn-delay").onclick = () => {
 };
 $("#btn-time").onclick = () => {
   const t = parseClock($("#in-time").value);
-  if (t == null) return toast("시각 형식: 14:03:22 또는 14:03:22.15", "err");
+  if (t == null) return toast("시각: 숫자만 입력 (140322 → 14:03:22, 14032215 → 14:03:22;15)", "err");
   seekTo(idxOfTime(t, off()));
   $("#in-time").blur();
 };
+maskTC($("#in-delay"));
+maskTC($("#in-time"));
 $("#in-delay").onkeydown = e => { if (e.key === "Enter") $("#btn-delay").click(); };
 $("#in-time").onkeydown = e => { if (e.key === "Enter") $("#btn-time").click(); };
 let logT = null;

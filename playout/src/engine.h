@@ -19,6 +19,7 @@
 #include "DeckLinkAPI.h"
 #include "common.h"
 #include "decoder.h"
+#include "pgmshm.h"
 #include "segindex.h"
 #include "tail.h"
 
@@ -35,6 +36,7 @@ struct Config {
   int preroll = 5;             // frames handed to the card ahead of air
   int lead = 6;                // frames prepared ahead in the queue
   int decoders = 2;
+  std::string preview_shm;     // PGM preview tap (shared memory file), empty = off
 };
 
 struct Anchor {
@@ -92,7 +94,18 @@ class Engine : public IDeckLinkVideoOutputCallback {
     PFrame* pf = nullptr;              // nullptr = hold last picture
     std::vector<int32_t> audio;        // samples_in_frame(o) * CH, empty = silence
     int64_t src = 0;
+    bool paused = false;
   };
+  // PGM preview tap: schedule_one() hands each aired frame (one more ref) to pv_th_, which writes the
+  // small copy to shared memory outside every lock. At most PV_Q waiting: older ones are dropped.
+  struct PvJob {
+    PFrame* pf = nullptr;
+    int64_t o = 0, src = 0;
+    uint32_t flags = 0;
+    std::vector<int32_t> audio;
+  };
+  static constexpr size_t PV_Q = 3;
+  void preview_loop();
   struct Pending {                     // command waiting for its segment to be decoded
     bool active = false;
     std::string verb;
@@ -133,6 +146,10 @@ class Engine : public IDeckLinkVideoOutputCallback {
   std::vector<PFrame*> free_;
   int64_t next_sched_ = 0;
   PFrame* last_ = nullptr;
+  std::deque<PvJob> pv_q_;             // guarded by qmu_
+  std::condition_variable pv_cv_;
+  std::thread pv_th_;
+  PgmShm pgm_;
 
   std::mutex amu_;                     // anchors, pending
   std::vector<Anchor> anchors_;

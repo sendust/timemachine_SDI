@@ -153,7 +153,8 @@ static void usage() {
   fprintf(stderr,
           "tm-playout [--root DIR] [--device NAME] [--socket PATH] [--state PATH]\n"
           "           [--min-delay S] [--max-delay S] [--delay S] [--filler hold|black]\n"
-          "           [--freeze field|frame] [--preroll N] [--lead N] [--decoders N]\n");
+          "           [--freeze field|frame] [--preroll N] [--lead N] [--decoders N]\n"
+          "           [--preview-shm PATH]   (PGM preview tap for tm-api, e.g. /dev/shm/tm_pgm)\n");
 }
 
 int main(int argc, char** argv) {
@@ -176,6 +177,7 @@ int main(int argc, char** argv) {
     else if (k == "--preroll") c.preroll = std::stoi(v());
     else if (k == "--lead") c.lead = std::stoi(v());
     else if (k == "--decoders") c.decoders = std::stoi(v());
+    else if (k == "--preview-shm") c.preview_shm = v();
     else { usage(); return 2; }
   }
   signal(SIGINT, on_signal);

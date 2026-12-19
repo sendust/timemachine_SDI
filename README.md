@@ -84,6 +84,12 @@ Restart the service that uses the device after a change.
 }
 ```
 
+**PLAYHEAD preview source** (`preview.pgm_source`, tm-playout + tm-api restart to apply):
+`"playout"` (default) = the frames tm-playout hands to the card, through shared memory
+(`playout.preview_shm`, `/dev/shm/tm_pgm`); no SDI loopback needed, `monitor_input` is unused and Duo (3) is free.
+`"decklink"` = SDI loopback into `monitor_input` (shows the signal after the card). The playout never waits for
+the preview: a slow or stopped preview only loses preview frames.
+
 ## Freezing updates (on-air machines)
 
 Each script takes `apply` (default, needs sudo), `status` (read-only) or `undo`. Undo releases only the

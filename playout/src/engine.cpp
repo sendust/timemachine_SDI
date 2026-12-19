@@ -90,6 +90,7 @@ bool Engine::open() {
   next_prep_ = cfg_.preroll;
   run_ = true;
   prod_ = std::thread([this] { producer(); });
+  if (!cfg_.preview_shm.empty() && pgm_.open(cfg_.preview_shm)) pv_th_ = std::thread([this] { preview_loop(); });
   if (out_->StartScheduledPlayback(0, FR_NUM, 1.0) != S_OK) { logf("StartScheduledPlayback failed"); return false; }
   logf("output started on '%s' (1080i59.94, 8ch), preroll %d, lead %d", cfg_.device.c_str(), cfg_.preroll, cfg_.lead);
   return true;
@@ -98,7 +99,9 @@ bool Engine::open() {
 void Engine::close() {
   if (!run_.exchange(false)) return;
   qcv_.notify_all();
+  pv_cv_.notify_all();
   if (prod_.joinable()) prod_.join();
+  if (pv_th_.joinable()) pv_th_.join();
   tail_.stop();
   if (out_) {
     BMDTimeValue t;
@@ -153,6 +156,7 @@ void Engine::schedule_one() {
   PFrame* pf;
   const int32_t* audio = silence_.data();
   Item item;
+  uint32_t pvflags = 0;
   bool have = !queue_.empty() && queue_.front().o == o;
   if (have) {
     item = std::move(queue_.front());
@@ -165,7 +169,9 @@ void Engine::schedule_one() {
     } else {
       pf = last_;                                     // hold
       if (pf != &black_) pf->refs++;
+      pvflags |= 1;
     }
+    if (item.paused) pvflags |= 2;
     if (!item.audio.empty()) audio = item.audio.data();
   } else {
     underruns_++;
@@ -173,9 +179,44 @@ void Engine::schedule_one() {
          queue_.empty() ? -1LL : (long long)queue_.front().o);
     pf = last_;
     if (pf != &black_) pf->refs++;
+    pvflags |= 1;
   }
   // audio buffer is copied by ScheduleAudioSamples, so item may die after this call
   schedule_frame(pf, o, audio);
+  if (pv_th_.joinable()) {   // preview tap: never waits, drops the oldest when the writer is behind
+    if (pv_q_.size() >= PV_Q) { unref(pv_q_.front().pf); pv_q_.pop_front(); }
+    PvJob j;
+    j.pf = pf;
+    if (pf != &black_) pf->refs++;
+    j.o = o;
+    j.src = have ? item.src : -1;
+    j.flags = pvflags;
+    j.audio = std::move(item.audio);   // empty = silence
+    pv_q_.push_back(std::move(j));
+    pv_cv_.notify_one();
+  }
+}
+
+void Engine::preview_loop() {
+  for (;;) {
+    PvJob j;
+    {
+      std::unique_lock<std::mutex> lk(qmu_);
+      pv_cv_.wait_for(lk, std::chrono::milliseconds(200), [this] { return !pv_q_.empty() || !run_; });
+      if (!run_) {
+        for (auto& q : pv_q_) unref(q.pf);
+        pv_q_.clear();
+        return;
+      }
+      if (pv_q_.empty()) continue;
+      j = std::move(pv_q_.front());
+      pv_q_.pop_front();
+    }
+    int n = samples_in_frame(j.o);
+    pgm_.write(j.pf ? j.pf->bytes : nullptr, j.audio.empty() ? nullptr : j.audio.data(), n, j.o, j.src, j.flags);
+    std::lock_guard<std::mutex> lk(qmu_);
+    unref(j.pf);
+  }
 }
 
 HRESULT Engine::ScheduledFrameCompleted(IDeckLinkVideoFrame* f, BMDOutputFrameCompletionResult r) {
@@ -435,6 +476,7 @@ void Engine::producer() {
     Item it;
     it.o = o;
     it.src = src;
+    it.paused = a.rate == 0;
     auto d = cache_.get(src);
     if (a.rate == 1) { cache_.request(src + 30, SegCache::AHEAD); cache_.request(src + 60, SegCache::AHEAD); }
     if (!d) {

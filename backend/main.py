@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, frames, osc, scenes, schedule, sysinfo
+from . import config, frames, osc, pgmtap, scenes, schedule, sysinfo
 from .common import FPS, RING, setup_logging, sock_call
 
 log = setup_logging("api")
@@ -75,24 +75,51 @@ def guard():
         raise HTTPException(423, "ON AIR 모드: 조작이 잠겨 있습니다 (SEARCH 모드로 전환하세요)")
 
 
-# ---- PGM return preview: monitor input -> MediaMTX ---------------------------------------------------
+# ---- PGM preview -> MediaMTX ---------------------------------------------------------------------------
+# source "playout": the frames tm-playout hands to the card (shared memory, backend/pgmtap.py);
+# source "decklink": SDI loopback into channels.monitor_input. Either way the air path never waits on it.
+PREVIEW_ENC = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "30", "-b:v", "1M",
+               "-c:a", "libopus", "-b:a", "96k"]
+
+
 async def monitor_loop():
-    dev, pv = CFG["channels"]["monitor_input"], CFG["preview"]
-    if not dev or not pv["enabled"]:
+    pv = CFG["preview"]
+    src = pv.get("pgm_source", "decklink")
+    dev = CFG["channels"]["monitor_input"]
+    if not pv["enabled"] or (src == "decklink" and not dev):
         return
+    S.monitor["source"] = src
+    out = ["-f", "rtsp", "-rtsp_transport", "tcp", f"{pv['rtsp_base']}/{pv['pgm_path']}"]
     tail = collections.deque(maxlen=20)
     while True:
-        args = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
-                "-f", "decklink", "-format_code", "Hi59", "-channels", "8", "-i", dev,
-                "-filter_complex", "[0:v]field=type=top,scale=640:360,format=yuv420p[v];[0:a]pan=stereo|c0=c0|c1=c1[a]",
-                "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                "-g", "30", "-b:v", "1M", "-c:a", "libopus", "-b:a", "96k",
-                "-f", "rtsp", "-rtsp_transport", "tcp", f"{pv['rtsp_base']}/{pv['pgm_path']}"]
+        feeder, fds = None, []
+        if src == "playout":
+            vr, vw = os.pipe()
+            ar, aw = os.pipe()
+            fds = [vr, ar]
+            args = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
+                    "-f", "rawvideo", "-pix_fmt", "uyvy422", "-s", "640x360", "-framerate", "30000/1001",
+                    "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-i", f"pipe:{vr}",
+                    "-f", "s32le", "-ar", "48000", "-ch_layout", "7.1", "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-i", f"pipe:{ar}",
+                    "-filter_complex", "[0:v]format=yuv420p,setfield=prog[v];[1:a]pan=stereo|c0=c0|c1=c1[a]",
+                    "-map", "[v]", "-map", "[a]", *PREVIEW_ENC, *out]
+            what = f"playout {CFG['playout']['preview_shm']}"
+        else:
+            args = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
+                    "-f", "decklink", "-format_code", "Hi59", "-channels", "8", "-i", dev,
+                    "-filter_complex", "[0:v]field=type=top,scale=640:360,format=yuv420p[v];[0:a]pan=stereo|c0=c0|c1=c1[a]",
+                    "-map", "[v]", "-map", "[a]", *PREVIEW_ENC, *out]
+            what = dev
         t = time.time()
-        p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
+        p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL, pass_fds=fds,
                                                  stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        if src == "playout":
+            os.close(vr)
+            os.close(ar)
+            feeder = pgmtap.Feeder(CFG["playout"]["preview_shm"], vw, aw)
+            feeder.start()
         S.monitor["running"] = True
-        log.info("PGM return preview: %s -> %s", dev, pv["pgm_path"])
+        log.info("PGM preview: %s -> %s", what, pv["pgm_path"])
         try:
             while line := await p.stderr.readline():
                 tail.append(line.decode("utf-8", "replace").rstrip())
@@ -102,9 +129,13 @@ async def monitor_loop():
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(p.wait(), 3)
             raise
+        finally:
+            if feeder:
+                feeder.stop()
+        err = feeder.error if feeder and feeder.error else ""
         S.monitor.update(running=False, restarts=S.monitor["restarts"] + 1,
-                         last_error=f"rc={p.returncode}: {' | '.join(list(tail)[-2:])}"[:300])
-        log.warning("PGM return preview exited (%s), restarting", S.monitor["last_error"])
+                         last_error=f"rc={p.returncode}: {' | '.join(list(tail)[-2:])} {err}"[:300])
+        log.warning("PGM preview exited (%s), restarting", S.monitor["last_error"])
         await asyncio.sleep(3 if time.time() - t > 30 else 8)
 
 
@@ -344,7 +375,7 @@ def ui_config() -> dict:
             "playout": {k: CFG["playout"][k] for k in ("min_delay", "max_delay")},
             "retention_hours": CFG["storage"]["retention_hours"],
             "preview": {"enabled": pv["enabled"], "port": pv["webrtc_port"],
-                        "input": pv["input_path"], "pgm": pv["pgm_path"]},
+                        "input": pv["input_path"], "pgm": pv["pgm_path"], "pgm_source": pv.get("pgm_source", "decklink")},
             "peer": {"url": CFG["peer"]["url"], "mirror": CFG["peer"]["mirror"]}, "fps": [30000, 1001]}
 
 
