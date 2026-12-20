@@ -1,6 +1,7 @@
 // tm-playout: time-shift SDI playout daemon.
 // Control: unix stream socket, one command per line, one JSON line back.
 //   status | delay <sec> | live | pause | play | toggle | seek <unix_time> [play|pause] | seek_idx <idx> [play|pause]
+//   play_at <unix_time> (paused only: scheduled start) | cancel_at
 //   step <frames> | rel <sec> | gaps <from_idx> <to_idx> | seg <idx>
 #include <signal.h>
 #include <sys/socket.h>
@@ -53,18 +54,19 @@ static std::string json_escape(const std::string& s) {
 
 static std::string status_json(Engine& e) {
   Status s = e.status();
-  char b[1400];
+  char b[1800];
   snprintf(b, sizeof b,
            "{\"ok\":true,\"out\":%lld,\"src\":%lld,\"rate\":%d,\"live\":%.2f,\"delay\":%.3f,\"src_time\":%.3f,"
            "\"edge\":%lld,\"oldest\":%lld,\"segments\":%zu,\"live_offset\":%.2f,\"pending\":%s,"
-           "\"pending_rate\":%d,\"pending_verb\":\"%s\","
+           "\"pending_rate\":%d,\"pending_verb\":\"%s\",\"armed_at\":%.3f,"
+           "\"fired\":{\"target\":%.3f,\"air\":%.3f,\"src\":%lld},"
            "\"underruns\":%llu,\"holds\":%llu,\"late\":%llu,\"dropped\":%llu,\"slips\":%llu,\"drift\":%.2f,\"buffered\":%u,"
            "\"queue\":%zu,\"cached\":%zu,\"decode_ms\":%.1f,\"seek_first_ms\":%.1f,\"ref_locked\":%s,"
            "\"tail\":{\"active\":%s,\"segments\":%lld,\"frames\":%lld,\"mismatches\":%lld,\"frame_ms\":%.2f},"
            "\"error\":\"%s\"}",
            (long long)s.o_play, (long long)s.src, s.rate, s.live, s.delay, s.src_time, (long long)s.edge,
            (long long)s.oldest, s.segments, s.live_offset, s.pending ? "true" : "false", s.pending_rate,
-           json_escape(s.pending_verb).c_str(),
+           json_escape(s.pending_verb).c_str(), s.armed_at, s.fired_target, s.fired_air, (long long)s.fired_src,
            (unsigned long long)s.underruns, (unsigned long long)s.holds, (unsigned long long)s.late,
            (unsigned long long)s.dropped, (unsigned long long)s.slips, s.drift, s.buffered, s.queue, s.cached, s.decode_ms, s.seek_first_ms,
            s.ref_locked ? "true" : "false", s.tail.active ? "true" : "false", (long long)s.tail.segments,

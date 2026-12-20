@@ -13,6 +13,8 @@ Commands (arguments in [ ] are optional; numbers may be int or float):
   /timemachine/mark       [s text]               mark at the playhead
   /timemachine/mark/go    i n                    jump to mark n (1-based, list order)
   /timemachine/mode       s onair|search         /timemachine/mode/toggle
+  /timemachine/cue/arm    s "HH:MM:SS[;ff]" [i mark n]   scheduled start of the paused playhead (or mark n)
+  /timemachine/cue/cancel | /cue/take            drop the schedule / start now (ON AIR)
   /timemachine/rec/start  [i minutes | s "open"] default length = recorder.default_minutes
   /timemachine/rec/stop | /rec/extend [i minutes] | /rec/openend
   /timemachine/status                            full state once to the sender
@@ -29,6 +31,7 @@ Feedback (only changed values are sent; /status and a new subscribe send everyth
   /timemachine/rec/state  s REC | STOP | ERR   /timemachine/rec i 0|1
   /timemachine/rec/remain s "HH:MM:SS" | "OPEN" | ""          /timemachine/rec/end s "HH:MM" | ""
   /timemachine/marks      i count              /timemachine/name s system name
+  /timemachine/cue/state  s ARMED | IDLE       /timemachine/cue/at s "HH:MM:SS"   /cue/remain s "HH:MM:SS"
   /timemachine/error      s message (reply to a refused command, sender only)
 """
 from __future__ import annotations

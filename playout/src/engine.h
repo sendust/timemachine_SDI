@@ -6,6 +6,9 @@
 //                      Playback is never stopped while the process runs.
 //   commands         : prepared first (target segment decoded), then committed at the next
 //                      frame that is not yet handed to the card (~preroll frames of latency).
+//   play_at <unix>   : while paused, arms a scheduled start: the paused frame is committed to PLAY
+//                      on the out frame whose air time (card clock map) is nearest that time. Any
+//                      other transport command cancels it. Kept in the state file across restarts.
 #pragma once
 #include <atomic>
 #include <condition_variable>
@@ -58,6 +61,9 @@ struct Status {
   bool pending = false, ref_locked = false;
   int pending_rate = -1;            // rate after the pending command (-1 = none pending)
   std::string pending_verb;
+  double armed_at = 0;         // play_at: unix time the paused picture starts playing (0 = not armed)
+  double fired_target = 0, fired_air = 0;   // last play_at: target time / air time of its first frame
+  int64_t fired_src = 0;
   double decode_ms = 0;
   double seek_first_ms = 0;    // last seek into a segment: open -> its frame decoded
   TailStats tail;
@@ -122,7 +128,9 @@ class Engine : public IDeckLinkVideoOutputCallback {
   void unref(PFrame* pf);              // qmu_ held
   bool fill_audio(int64_t src, int64_t o, std::vector<int32_t>& out, bool& resync);
   int64_t target_of(const Pending& p, int64_t o_eff, const Anchor& cur, int& rate, double& lock);
-  void commit(int64_t src, int rate, double lock, const char* why);
+  // o_at >= 0: the new anchor starts at out frame o_at (later than the next free one), not as soon as possible
+  int64_t commit(int64_t src, int rate, double lock, const char* why, int64_t o_at = -1);   // -> first out frame
+  void arm_tick();                     // producer: fire play_at on the out frame that airs at its time
   double t_of_out(int64_t o);          // system time when out frame o is on air
   double delay_frames_at(int64_t o, int64_t src);
   void save_state();
@@ -154,6 +162,10 @@ class Engine : public IDeckLinkVideoOutputCallback {
   std::mutex amu_;                     // anchors, pending
   std::vector<Anchor> anchors_;
   Pending pending_;
+  double arm_at_ = 0;                  // play_at time, 0 = not armed (amu_)
+  double fired_target_ = 0, fired_air_ = 0;   // amu_
+  int64_t fired_src_ = 0;              // amu_
+  double arm_prefetch_ = 0;            // producer only
 
   std::thread prod_;
   std::atomic<bool> run_{false};

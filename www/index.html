@@ -22,9 +22,19 @@
   <button id="mode" class="mode" title="ON AIR (조작 잠금) / SEARCH (탐색·편집) 전환">—</button>
 </header>
 
+<div id="cuebar" hidden>
+  <span class="cb-t">⏰ 예약 송출</span>
+  <span id="cb-at" class="num"></span>
+  <span id="cb-rem" class="num"></span>
+  <span id="cb-what"></span>
+  <span class="cb-sp"></span>
+  <button id="cb-take" title="예약 시각을 기다리지 않고 지금 재생 시작 (ON AIR)">TAKE NOW</button>
+  <button id="cb-cancel" title="예약 해제 (PAUSE 상태 유지)">CANCEL</button>
+</div>
 <main>
   <section class="previews">
     <div class="pv" id="pv-in"></div>
+    <div class="pv-split" id="pv-split" title="드래그 = INPUT / PLAYHEAD 크기 비율 · 더블클릭 = 반반"></div>
     <div class="pv" id="pv-pgm"></div>
   </section>
 
@@ -89,6 +99,10 @@
       <button class="ctl" id="btn-delay" title="이 delay 로 재생">SET</button>
       <label>시각</label><input class="ctl" id="in-time" size="11" placeholder="14:03:22" title="숫자만 입력: 140322 → 14:03:22, 14032215 → 14:03:22;15">
       <button class="ctl" id="btn-time" title="이 시각으로 이동">GO</button>
+    </div>
+    <div class="grp">
+      <label>예약</label><input class="ctl" id="in-cue" size="11" placeholder="14:00:00" title="예약 송출 시각. 숫자만 입력: 140000 → 14:00:00, 14000015 → 14:00:00;15 (지난 시각 = 내일)">
+      <button class="ctl cue-arm" id="btn-cue" title="정지된 PLAYHEAD 프레임을 이 시각에 재생 시작 (그 뒤 ON AIR). 마크 행의 ⏰ = 그 마크로">⏰ 예약 송출</button>
     </div>
   </section>
 

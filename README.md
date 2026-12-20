@@ -49,8 +49,8 @@ Web UI: `http://<host>:8400/`. Previews need MediaMTX (RTSP :8554, WebRTC :8889)
   SEARCH allows scrubbing, jumps, marks, SCENE.
 - **Keys (SEARCH)**: ↑/↓ ±1 min, ←/→ ±10 s, J/L ±0.5 s, `,`/`.` ±1 frame, K or Space play/pause, Home LIVE,
   M mark, `/` SCENE, 1–9 cut, Ctrl+←/→ previous/next cut.
-- **Previews**: drag the bottom-right corner of INPUT / PGM to make it taller or wider (the other pane
-  shares the rest of the row); the size is kept per browser, double-click the pane title for the default.
+- **Previews**: drag the bar between INPUT and PLAYHEAD to change their width ratio (each keeps 16:9, min
+  260 px); kept per browser, double-click the bar for half and half. Below 1100 px wide they stack.
 - **SCENE**: ✕ folds the strip away, SCENE (or `/`) opens it again. Cut jumps (1–9, Ctrl+←/→, click) pause on the frame.
 - **DISK** (system bar): free space also as recording hours, from the measured rate of the last minute
   of segments (no recording yet: 45 GB/h for `intra`, 26 GB/h for `xdcam50`), and the time until automatic
@@ -64,6 +64,14 @@ Web UI: `http://<host>:8400/`. Previews need MediaMTX (RTSP :8554, WebRTC :8889)
 - **Clock drift**: the output never skips frames. Without genlock (REF FREE) the delay follows the output card's
   clock (now ~1 frame / 41 min longer); LIVE or any command re-locks it. Bottom stats show `drift` (frames) and
   `repeat` (frames repeated only if the delay would fall below `min_delay`). Genlock the output to stop the drift.
+- **Scheduled start (예약 송출)**: in SEARCH, pause on the start frame (or use a mark's ⏰), type the time in
+  **예약** (`140000` → 14:00:00, `14000015` → 14:00:00;15; a time already past = tomorrow) and press
+  **⏰ 예약 송출**. The yellow bar counts down (red in the last 10 s); everything is locked meanwhile except
+  **TAKE NOW** (start now) and **CANCEL** (stay paused). tm-playout itself starts the frame on the out frame that
+  airs at that time (measured within ±0.5 frame of the system clock: keep NTP synced) and tm-api then switches to
+  ON AIR. Refused unless paused, 3 s .. 24 h ahead, and the delay at the start is under the limit
+  (`max_delay` / `retention_hours`) minus 1 minute. Survives a tm-playout or tm-api restart (state file /
+  `data/ui.json`); a time that passed while tm-playout was down is not played late. Mirrored to the Backup.
 - **"준비 중"** (blue): a command waits for its frames (up to 1.5 s); it shows the state that follows (PLAY / PAUSE).
 - **Recording**: START records for `recorder.default_minutes` (120), +10 min extends, OPEN END removes the end;
   the remaining time blinks red in the last 5 minutes. **⏰ 예약**: daily / weekday schedules; STOP during a

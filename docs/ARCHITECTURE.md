@@ -138,7 +138,12 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
   - 기록이 없는 구간은 filler로 채운다(`hold` = 마지막 그림, `black` 설정 가능).
   - 출력은 프로세스가 끝날 때까지 멈추지 않는다.
 - **앵커 모델**: 출력 프레임 o의 소스 = `src + rate × (o − o_anchor)`. rate는 0(정지) 또는 1(재생)이다.
-- **명령**(socket, 한 줄): `status | delay S | live | pause | play | toggle | seek UNIX [play|pause] | seek_idx IDX [play|pause] | step N | rel S | gaps A B | seg IDX`
+- **명령**(socket, 한 줄): `status | delay S | live | pause | play | toggle | seek UNIX [play|pause] | seek_idx IDX [play|pause] | step N | rel S | play_at UNIX | cancel_at | gaps A B | seg IDX`
+  - `play_at UNIX`(예약 송출): 정지 상태에서만 받는다(1 s ~ 24 h 뒤). 출력 프레임 → 시스템 시각 맵(카드의 `GetScheduledStreamTime`, 0.1 s마다)으로
+    그 시각에 나가는 출력 프레임 `o_T`를 구하고, 카드에 넘기기 15프레임(0.5 s) 전에 정지 위치를 rate 1로 `o_T`에 commit한다(앵커가 그 프레임부터 적용, 그 앞은 정지 화면 유지).
+    5 s 전부터 이후 프레임·다음 세그먼트를 미리 디코드 요청한다. 다른 이동 명령은 예약을 취소한다. 상태 파일에 `arm`으로 남아 재시작 후 복구되고,
+    꺼져 있는 동안 시각이 지났으면 재생하지 않는다. status: `armed_at`, `fired{target, air, src}`.
+    실측(Duo (4), 2026-12-20): 오차 +1~+4 ms(시스템 시계 기준, 반 프레임 = 16.7 ms 이내), underrun 0.
   - 명령은 목표 세그먼트가 디코드될 때까지 대기하고, 그동안 기존 위치를 계속 출력한다. 최대 1.5 s 기다린다.
   - 그다음 카드에 아직 넘기지 않은 다음 프레임에서 전환한다. 실측 지연은 3~530 ms다.
   - 카드에 넘길 차례인 프레임이 아직 큐에 없으면, 바로 그 프레임부터 전환한다(2026-12-18 수정).
@@ -186,6 +191,11 @@ HD-SDI 입력을 녹화하면서 녹화 중인 파일을 곧바로 읽어 HD-SDI
   - API: `POST /api/v1/recorder/{start|stop|extend|openend}` `{minutes, open_end}`, `GET/PUT /api/v1/schedules`, `POST /api/v1/schedules/skip` `{id, start, skip}`. 모두 Backup으로 미러된다.
 
 - `/api/v1/events`(SSE): playout 5 Hz, recorder/sys 1 Hz.
+- **예약 송출**: `POST /api/v1/cue {at | clock, idx | mark_id, label}`, `DELETE /api/v1/cue`, `POST /api/v1/cue/take`.
+  - 검증: SEARCH, 정지, 3 s ~ 24 h, 시작 시점 지연 < min(`max_delay`, `retention_hours`) − 60 s. `mark_id`/`idx`면 먼저 `seek_idx … pause`.
+  - 예약 중(`ui.json` `cue` 또는 playout `armed_at`)에는 `/playout/*`와 `mode onair`가 423. 녹화와 마크 편집은 된다.
+  - 시각은 tm-playout이 지킨다. tm-api는 poll에서 `armed_at`이 0이 되고 `fired.target`이 맞으면 로그 + ON AIR, 아니면 `CUE lost` 경고.
+  - Backup으로 미러된다(같은 idx, 같은 시각: 각자 자기 카드 시계로 시작).
 - `/api/v1/playout/{verb}`: 감사 로그가 남는다. `peer.mirror`가 켜져 있으면 Backup에도 같은 명령을 보낸다(헤더 `x-tm-mirror`로 반복 전송을 막는다).
 - `/api/v1/logs`, `/api/v1/logs/summary` (`backend/logs.py`): 세 서비스의 `logs/*.log`를 끝에서부터 읽어 시간순으로 합치고 거른다(레벨·텍스트·status 줄). playout 줄은 레벨이 없어 문구로 정한다. 요약은 지난 N시간의 status JSON 카운터(재시작으로 줄면 그 값부터 다시 더함)와 이벤트를 모은다. 3시간 ≈ 0.05 s.
 - `/api/v1/scenes`: playhead-scene-audio-strip 스킬(sendust_player_allnew `scenes.py`/`scenes.js`)을 적용했다.

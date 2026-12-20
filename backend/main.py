@@ -48,7 +48,7 @@ UI_PATH = config.data("ui.json")
 
 
 def _load_ui() -> dict:
-    d = {"mode": "search", "marks": [], "next_id": 1}
+    d = {"mode": "search", "marks": [], "next_id": 1, "cue": None}
     try:
         d |= json.loads(UI_PATH.read_text())
     except (OSError, ValueError):
@@ -73,6 +73,17 @@ def _save_ui():
 def guard():
     if UI["mode"] == "onair":
         raise HTTPException(423, "ON AIR 모드: 조작이 잠겨 있습니다 (SEARCH 모드로 전환하세요)")
+
+
+def cue_armed() -> bool:
+    return bool(UI.get("cue")) or bool(S.playout.get("ok") and S.playout.get("armed_at"))
+
+
+def guard_cue():
+    """scheduled start armed: the paused position is the cue, nothing may move it (tm-playout would also
+    drop the arm on any transport command)"""
+    if cue_armed():
+        raise HTTPException(423, "예약 송출 대기 중: 조작이 잠겨 있습니다 (CANCEL 또는 TAKE NOW)")
 
 
 # ---- PGM preview -> MediaMTX ---------------------------------------------------------------------------
@@ -143,7 +154,29 @@ async def monitor_loop():
 async def poll_playout():
     while True:
         S.playout = await sock_call(PLAYOUT, "status", 1.0)
+        cue_watch()
         await asyncio.sleep(0.2)
+
+
+def cue_watch():
+    """the armed start fired in tm-playout (it does not need this process): log it and go ON AIR.
+    Also when tm-api was down at that moment (checked on the first poll after it starts)."""
+    cue, p = UI.get("cue"), S.playout
+    if not cue or not p.get("ok") or p.get("armed_at") or time.time() - cue.get("since", 0) < 1.0:
+        return
+    f = p.get("fired") or {}
+    UI["cue"] = None
+    if abs(f.get("target", 0) - cue["at"]) < 0.01:
+        err = (f["air"] - f["target"]) * 1000
+        log.info("CUE fired: %s on air at %s (%+.1f ms), src %s",
+                 cue.get("label") or "playhead", _clock_str(f["air"]), err, f.get("src"))
+        if UI["mode"] != "onair":
+            UI["mode"] = "onair"
+            log.info("MODE -> ONAIR (scheduled start)")
+    else:
+        log.warning("CUE %s lost: tm-playout is no longer armed (cancelled there, or restarted after the time)",
+                    _clock_str(cue["at"]))
+    _save_ui()
 
 
 SYS = sysinfo.SysInfo(hist_file=config.data("sys_hist.json"))
@@ -276,6 +309,19 @@ async def osc_handle(verb: str, args: list, ip: str) -> str | None:
             if m not in ("onair", "search"):
                 return "mode: onair | search"
             await set_mode(ModeReq(mode=m), req)
+        elif verb == "/cue/arm":   # s "HH:MM:SS[;ff]" [i mark number]: the paused PLAYHEAD, or that mark
+            c = str(args[0]) if args else ""
+            n = int(_num(args, 1, 0))
+            mid = None
+            if n:
+                if not 1 <= n <= len(UI["marks"]):
+                    return f"mark {n}: {len(UI['marks'])} marks"
+                mid = UI["marks"][n - 1]["id"]
+            await arm_cue(CueReq(clock=c, mark_id=mid), req)
+        elif verb == "/cue/cancel":
+            await cancel_cue(req)
+        elif verb == "/cue/take":
+            await take_cue(req)
         elif verb == "/mode/toggle":
             await set_mode(ModeReq(mode="search" if UI["mode"] == "onair" else "onair"), req)
         elif verb == "/rec/start":
@@ -317,6 +363,10 @@ def osc_state() -> dict:
     p, r = S.playout, S.recorder
     st = {"/name": CFG["system"]["name"], "/mode": "ONAIR" if UI["mode"] == "onair" else "SEARCH",
           "/onair": int(UI["mode"] == "onair"), "/marks": len(UI["marks"])}
+    cue = UI.get("cue")
+    st["/cue/state"] = "ARMED" if cue else "IDLE"
+    st["/cue/at"] = _clock_str(cue["at"])[:8] if cue else ""
+    st["/cue/remain"] = time.strftime("%H:%M:%S", time.gmtime(max(0, cue["at"] - time.time()))) if cue else ""
     if p.get("ok"):
         prep = bool(p.get("pending"))
         nxt = p.get("pending_rate", -1)
@@ -406,7 +456,7 @@ async def events(request: Request):
             n = 0
             yield f"event: config\ndata: {json.dumps(ui_config())}\n\n"
             while not await request.is_disconnected():
-                ev = S.playout | {"t": time.time(), "mode": UI["mode"], "ui_rev": UI_REV[0]}
+                ev = S.playout | {"t": time.time(), "mode": UI["mode"], "ui_rev": UI_REV[0], "cue": UI.get("cue")}
                 yield f"event: playout\ndata: {json.dumps(ev)}\n\n"
                 if n % 5 == 0:
                     rec = {k: v for k, v in S.recorder.items() if k != "stderr"}
@@ -453,6 +503,15 @@ class ModeReq(BaseModel):
 async def set_mode(b: ModeReq, request: Request):
     if b.mode not in ("onair", "search"):
         raise HTTPException(400, "mode: onair | search")
+    if b.mode == "onair" and cue_armed():
+        raise HTTPException(423, "예약 송출 대기 중: 지금 시작하려면 TAKE NOW, 예약을 풀려면 CANCEL")
+    r = await _go_mode(b.mode, request)
+    mirror(request, "mode", {"mode": b.mode})
+    return r
+
+
+async def _go_mode(mode: str, request) -> dict:
+    b = ModeReq(mode=mode)
     if UI["mode"] != b.mode:
         UI["mode"] = b.mode
         _save_ui()
@@ -464,12 +523,10 @@ async def set_mode(b: ModeReq, request: Request):
         st = await sock_call(PLAYOUT, "status", 1.0)
         if st.get("ok") and st.get("rate") == 1 and not st.get("pending"):
             # already playing: no command (every commit re-syncs audio with a fade-in)
-            mirror(request, "mode", {"mode": b.mode})
             return {"ok": True, "mode": UI["mode"], "played": False}
         r = await sock_call(PLAYOUT, "play", 1.0)
         played = bool(r.get("ok"))
         log.info("ON AIR: playout play -> %s", "ok" if played else r.get("error"))
-    mirror(request, "mode", {"mode": b.mode})
     return {"ok": True, "mode": UI["mode"], "played": played}
 
 
@@ -540,6 +597,7 @@ async def playout_cmd(verb: str, b: Cmd, request: Request):
     if verb not in PLAYOUT_VERBS:
         raise HTTPException(404, "unknown command")
     guard()
+    guard_cue()
     if b.then not in (None, "play", "pause"):
         raise HTTPException(400, "then: play | pause")
     line = " ".join(str(x) for x in (verb, b.arg, b.then) if x is not None)
@@ -548,6 +606,108 @@ async def playout_cmd(verb: str, b: Cmd, request: Request):
     if not r.get("ok"):
         raise HTTPException(503 if r.get("down") else 400, r.get("error", "failed"))
     mirror(request, f"playout/{verb}", {"arg": b.arg, "then": b.then})
+    return r
+
+
+# ---- scheduled start (cue): the paused PLAYHEAD starts playing at a set time ----------------------------
+# tm-playout holds the time (play_at) and fires on the out frame that airs then: frame accurate and
+# independent of this process. Here: validation, the lock, log, mirror, and ON AIR once it fired.
+class CueReq(BaseModel):
+    at: float | None = None       # unix time
+    clock: str | None = None      # or "HH:MM:SS[;ff]": the next such time (today, else tomorrow)
+    idx: int | None = None        # cue this frame first (seek_idx .. pause); none = the paused PLAYHEAD
+    mark_id: int | None = None    # or this mark's frame (its memo is the label)
+    label: str | None = None
+
+
+def _clock_next(txt: str) -> float | None:
+    t = _clock_today(txt)
+    if t is None:
+        return None
+    while t < time.time() + 1:
+        t += 86400
+    return t
+
+
+def _cue_limit() -> float:
+    """longest delay the cue may have when it starts: the playout's max delay and the age retention"""
+    lim = float(CFG["playout"]["max_delay"])
+    ret = float(CFG["storage"].get("retention_hours") or 0) * 3600
+    return min(lim, ret) if ret > 0 else lim
+
+
+@api.post("/api/v1/cue")
+async def arm_cue(b: CueReq, request: Request):
+    guard()
+    if cue_armed():
+        raise HTTPException(409, "이미 예약되어 있습니다 (CANCEL 후 다시)")
+    at = b.at if b.at is not None else _clock_next(b.clock or "")
+    if at is None:
+        raise HTTPException(400, "예약 시각: HH:MM:SS[;ff]")
+    if not time.time() + 3 <= at <= time.time() + 86400:
+        raise HTTPException(400, "예약 시각은 3초 뒤 ~ 24시간 안")
+    idx, label = b.idx, (b.label or "")[:200]
+    if b.mark_id is not None:
+        n, m = next(((i + 1, x) for i, x in enumerate(UI["marks"]) if x["id"] == b.mark_id), (0, None))
+        if not m:
+            raise HTTPException(404, "no such mark")
+        idx, label = m["idx"], label or f"MARK {n}" + (f" {m['text']}" if m["text"] else "")
+    if idx is not None:
+        r = await sock_call(PLAYOUT, f"seek_idx {int(idx)} pause", 1.0)
+        if not r.get("ok"):
+            raise HTTPException(503 if r.get("down") else 400, r.get("error", "seek failed"))
+        log.info("CUE: playout seek_idx %d pause (from %s)", idx, who(request))
+    st = {}
+    for _ in range(40):   # the seek commits once its segment is decoded (<= 1.5 s)
+        st = await sock_call(PLAYOUT, "status", 1.0)
+        if not st.get("ok") or (not st.get("pending") and (idx is None or abs(st["src"] - int(idx)) <= 1)):
+            break
+        await asyncio.sleep(0.1)
+    if not st.get("ok"):
+        raise HTTPException(503, "playout 연결 없음")
+    if st.get("pending") or st.get("rate") != 0:
+        raise HTTPException(409, "PAUSE 상태에서만 예약할 수 있습니다 (시작 프레임에 정지하세요)")
+    then = at - st["src_time"]
+    if then > _cue_limit() - 60:
+        raise HTTPException(409, f"예약 시각에는 지연이 {then / 3600:.2f}시간: 한도 {_cue_limit() / 3600:.2f}시간"
+                                 " (기록이 지워지거나 최대 지연을 넘습니다) - 1분 여유 필요")
+    r = await sock_call(PLAYOUT, f"play_at {at:.3f}", 1.0)
+    if not r.get("ok"):
+        raise HTTPException(409, f"playout: {r.get('error', 'failed')}")
+    UI["cue"] = {"at": at, "idx": st["src"], "label": label, "by": who(request), "since": time.time()}
+    _save_ui()
+    log.info("CUE armed: %s (%s) plays at %s, delay then %.1f s (from %s)", label or "PLAYHEAD",
+             _clock_str(st["src_time"]), _clock_str(at), then, who(request))
+    mirror(request, "cue", {"at": at, "idx": st["src"], "label": label})
+    return UI["cue"]
+
+
+@api.delete("/api/v1/cue")
+async def cancel_cue(request: Request):
+    cue = UI.get("cue")
+    r = await sock_call(PLAYOUT, "cancel_at", 1.0)
+    UI["cue"] = None
+    _save_ui()
+    if not cue and not r.get("ok"):
+        raise HTTPException(409, "예약 없음")
+    log.info("CUE %s cancelled (from %s), playout -> %s", _clock_str(cue["at"]) if cue else "?", who(request),
+             "ok" if r.get("ok") else r.get("error"))
+    mirror(request, "cue", {}, "DELETE")
+    return {"ok": True}
+
+
+@api.post("/api/v1/cue/take")
+async def take_cue(request: Request):
+    """start now instead of at the set time: cancel the arm, then ON AIR (= play from the cue frame)"""
+    cue = UI.get("cue")
+    if not cue_armed():
+        raise HTTPException(409, "예약 없음")
+    await sock_call(PLAYOUT, "cancel_at", 1.0)
+    UI["cue"] = None
+    _save_ui()
+    log.info("CUE TAKE NOW (set for %s, from %s)", _clock_str(cue["at"]) if cue else "?", who(request))
+    r = await _go_mode("onair", request)
+    mirror(request, "cue/take", {})
     return r
 
 

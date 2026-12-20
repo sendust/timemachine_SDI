@@ -3,6 +3,8 @@
 // Modes (server-side, shared by every client; the server refuses commands in ON AIR):
 //   ON AIR  every control locked except the mode switch. Display only.
 //   SEARCH  timeline scrub, transport, marks, SCENE strip.
+//   + CUED  scheduled start armed (from SEARCH, paused): locked like ON AIR, only TAKE NOW / CANCEL in the
+//           yellow bar. tm-playout starts the paused frame at the set time; the server then goes ON AIR.
 //
 // Scrubbing: while the mouse is down the SDI output does NOT move; the PLAYHEAD pane shows stills from the
 // server (I-frames, 2 per second, ~20-50 ms each, cached). On release ONE seek (with play/pause) goes to
@@ -19,7 +21,7 @@ const SPANS = [[300, "5분"], [900, "15분"], [1800, "30분"], [3600, "1시간"]
 const S = {
   cfg: null, po: null, poAt: 0, rec: null, sys: null, mon: null,
   mode: null, uiRev: 0, marks: [], span: +store.get("tm.span", 3600), gaps: [], gapsAt: 0,
-  holdsHist: [], scrub: null,
+  holdsHist: [], scrub: null, cue: null, skew: 0, cueKey: "", fired: null,
 };
 let scenes = null;
 const prep = { until: 0, rate: null };   // last "준비 중" (see render)
@@ -43,7 +45,9 @@ const off = () => (up() ? S.po.live_offset || 0 : 0);
 const label = k => fmtClock(timeOfIdx(k, off()));
 const minD = () => (S.cfg?.playout.min_delay ?? 2) * FPS;
 const maxD = () => (S.cfg?.playout.max_delay ?? 7200) * FPS;
-const locked = () => S.mode !== "search";
+const armed = () => !!(S.cue || (up() && S.po.armed_at));
+const locked = () => S.mode !== "search" || armed();
+const serverNow = () => Date.now() / 1000 + S.skew;
 function clamp(k) {
   const live = liveIdx();
   const lo = Math.max(S.po?.oldest || -Infinity, live - maxD());
@@ -68,7 +72,8 @@ function seekTo(k, then) {
 }
 let lockT = 0;
 function lockedToast() {
-  if (performance.now() - lockT > 1500) toast("ON AIR 모드: 조작이 잠겨 있습니다", "err");
+  if (performance.now() - lockT > 1500)
+    toast(armed() ? "예약 송출 대기 중: 조작이 잠겨 있습니다 (CANCEL 또는 TAKE NOW)" : "ON AIR 모드: 조작이 잠겨 있습니다", "err");
   lockT = performance.now();
 }
 
@@ -85,11 +90,15 @@ function connect() {
     const d = JSON.parse(e.data);
     S.po = d;
     S.poAt = performance.now();
+    S.skew = d.t - Date.now() / 1000;
+    if (S.cue && !d.cue && d.fired && Math.abs(d.fired.target - S.cue.at) < 0.01) S.fired = { ...d.fired, label: S.cue.label, until: d.t + 15 };
+    S.cue = d.cue || (d.armed_at ? { at: d.armed_at, idx: d.src, label: "" } : null);
+    const key = `${d.mode}|${armed()}`;
     if (want.k != null) {
       const age = S.poAt - want.at;
       if (age > 3000 || (up() && age > 60 && !d.pending && Math.abs(d.src - want.k) <= (d.rate ? 45 : 1))) want.k = null;
     }
-    if (d.mode !== S.mode) applyMode(d.mode);
+    if (key !== S.cueKey) { S.cueKey = key; applyMode(d.mode); }
     if (d.ui_rev !== S.uiRev) { S.uiRev = d.ui_rev; loadMarks(); }
     if (up()) S.holdsHist.push([S.poAt, d.holds, d.underruns]);
     while (S.holdsHist.length && S.poAt - S.holdsHist[0][0] > 3000) S.holdsHist.shift();
@@ -113,20 +122,21 @@ function init(cfg) {
       : `PLAYHEAD (PGM RETURN) · ${cfg.channels.monitor_input || "—"}` });
   }
   still.mount();
-  for (const id of ["pv-in", "pv-pgm"]) resizablePane($(`#${id}`));
+  previewSplit();
   window.scenes = scenes = new Scenes({ pos: onAir, cue: () => null, go: seekTo, label }, cfg.ui.scene_seconds);
 }
 
 function applyMode(m) {
   S.mode = m;
-  const air = m === "onair";
+  const air = m === "onair", cued = armed() && !air;
   document.body.classList.toggle("locked", air);
+  document.body.classList.toggle("cued", cued);
   const b = $("#mode");
   b.textContent = air ? "ON AIR" : "SEARCH";
   b.className = `mode ${air ? "air" : "search"}`;
-  for (const el of $$(".ctl")) el.disabled = air;
-  if (air) { S.scrub = null; still.hide(); document.activeElement?.blur?.(); }
-  $("#tl-hint").textContent = air ? "🔒 ON AIR: 타임라인 잠김" : "드래그 = 스크럽 · 휠 = 확대 · ↑↓ 1분 · ←→ 10초 · J/L ½초 · ,/. 1프레임 · K 재생/정지 · M 마크";
+  for (const el of $$(".ctl")) el.disabled = air || cued;
+  if (air || cued) { S.scrub = null; still.hide(); document.activeElement?.blur?.(); }
+  $("#tl-hint").textContent = air ? "🔒 ON AIR: 타임라인 잠김" : cued ? "⏰ 예약 송출 대기: 타임라인 잠김" : "드래그 = 스크럽 · 휠 = 확대 · ↑↓ 1분 · ←→ 10초 · J/L ½초 · ,/. 1프레임 · K 재생/정지 · M 마크";
   renderMarks();
   recPanel?.modeChanged();
 }
@@ -192,38 +202,45 @@ function spark(c, series, max, colors) {
   });
 }
 const fmtHours = h => h >= 48 ? `${Math.floor(h)}시간 (${(h / 24).toFixed(1)}일)` : `${Math.floor(h)}시간 ${String(Math.round((h % 1) * 60)).padStart(2, "0")}분`;
-// INPUT / PGM panes: browser resize grip (bottom-right) = taller and/or wider. The other pane shares
-// what is left of the row (min 320 px; below that it goes under). Size kept per browser; double-click
-// the title = default size.
-function resizablePane(el) {
-  if (!el) return;
-  const key = `tm.pv.${el.id}`;
-  try {
-    const v = JSON.parse(store.get(key, "null"));
-    if (v) { el.style.width = `${v.w}px`; el.style.height = `${v.h}px`; el.classList.add("sized"); }
-  } catch { /* bad value: default size */ }
-  let user = false;
-  el.addEventListener("pointerdown", e => {   // only the grip corner counts as a resize by the user
-    const r = el.getBoundingClientRect();
-    user = e.clientX > r.right - 20 && e.clientY > r.bottom - 20;
-    if (user && !el.classList.contains("sized")) {   // freeze the current size so the drag starts from it
-      el.style.width = `${el.offsetWidth}px`;
-      el.style.height = `${el.offsetHeight}px`;
-      el.classList.add("sized");
-    }
+// INPUT / PGM panes: the bar between them sets their width ratio (each keeps 16:9, so no black bars).
+// Kept per browser; double-click the bar = half and half.
+function previewSplit() {
+  const bar = $("#pv-split"), a = $("#pv-in"), b = $("#pv-pgm"), box = bar.parentElement;
+  const MIN = 260;   // px per pane
+  const set = r => {
+    a.style.flex = `${r} 1 0`;
+    b.style.flex = `${1 - r} 1 0`;
+  };
+  const clamp = r => {
+    const w = box.clientWidth - bar.offsetWidth;
+    const lo = w > 2 * MIN ? MIN / w : 0.5;
+    return Math.min(1 - lo, Math.max(lo, r));
+  };
+  let r = parseFloat(store.get("tm.pv.split", "0.5"));
+  if (!(r > 0 && r < 1)) r = 0.5;
+  set(r);
+  bar.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add("drag");
+    document.body.classList.add("pv-dragging");
   });
-  new ResizeObserver(() => {
-    if (!user || !el.style.height) return;
-    el.classList.add("sized");
-    store.set(key, JSON.stringify({ w: el.offsetWidth, h: el.offsetHeight }));
-  }).observe(el);
-  addEventListener("pointerup", () => { user = false; });
-  el.addEventListener("dblclick", e => {
-    if (!e.target.closest(".pv-head") || e.target.closest("button")) return;
-    el.style.width = el.style.height = "";
-    el.classList.remove("sized");
-    store.set(key, "null");
+  bar.addEventListener("pointermove", e => {
+    if (!bar.hasPointerCapture(e.pointerId)) return;
+    const rect = box.getBoundingClientRect();
+    r = clamp((e.clientX - rect.left - bar.offsetWidth / 2) / (rect.width - bar.offsetWidth));
+    set(r);
   });
+  const end = e => {
+    if (!bar.classList.contains("drag")) return;
+    bar.classList.remove("drag");
+    document.body.classList.remove("pv-dragging");
+    store.set("tm.pv.split", r.toFixed(3));
+  };
+  bar.addEventListener("pointerup", end);
+  bar.addEventListener("lostpointercapture", end);
+  bar.addEventListener("dblclick", () => { r = 0.5; set(r); store.set("tm.pv.split", "0.5"); });
 }
 function drawSys() {
   const y = S.sys;
@@ -327,6 +344,7 @@ function render() {
       `PGM 프리뷰 ${S.mon?.running ? "on" : "off"} · CPU ${S.sys?.cpu ?? "?"}% · load ${S.sys?.load?.[0]?.toFixed(1) ?? "?"}`;
   }
   document.body.classList.toggle("airing", S.mode === "onair" && !!S.po?.rate);
+  renderCue();
   drawTimeline();
   still.tick();
   scenes?.render();
@@ -578,6 +596,7 @@ function renderMarks() {
       <input class="mk-text" value="${esc(m.text)}" placeholder="메모" maxlength="200" ${dis}>
       <button class="sm" data-a="go" title="이 마크로 이동" ${dis}>▶</button>
       <button class="sm" data-a="here" title="마크 위치를 현재 PLAYHEAD 로" ${dis}>⟲</button>
+      <button class="sm" data-a="cue" title="이 마크를 예약 송출 (아래 '예약' 칸의 시각)" ${dis}>⏰</button>
       <button class="sm" data-a="del" title="삭제" ${dis}>✕</button>
     </div>`).join("");
   updateMarkTimes();
@@ -632,6 +651,7 @@ $("#mk-list").addEventListener("click", async e => {
   if (!m || locked()) return lockedToast();
   if (b.dataset.a === "go") seekTo(m.idx);
   else if (b.dataset.a === "here") { const k = onAir(); if (k != null) await patchMark(id, { idx: Math.round(k) }); }
+  else if (b.dataset.a === "cue") armCue(m);
   else if (b.dataset.a === "del" && confirm(`마크 ${label(m.idx)} "${m.text}" 를 삭제할까요?`)) {
     await fetch(`/api/v1/marks/${id}`, { method: "DELETE" });
   }
@@ -713,8 +733,67 @@ $("#btn-time").onclick = () => {
   seekTo(idxOfTime(t, off()));
   $("#in-time").blur();
 };
+// ---- scheduled start (cue) ------------------------------------------------------------------------------
+// the time from the 예약 field; the frame = the paused PLAYHEAD, or a mark (seeked + paused by the server)
+function cueTime() {
+  let t = parseClock($("#in-cue").value);
+  if (t == null) return null;
+  while (t < serverNow() + 3) t += 86400;   // a time already past today = tomorrow
+  return t;
+}
+async function armCue(mark) {
+  if (locked()) return lockedToast();
+  const at = cueTime();
+  if (at == null) { $("#in-cue").focus(); return toast("예약 시각을 먼저 입력 (140000 → 14:00:00)", "err"); }
+  const k = mark ? mark.idx : Math.round(onAir());
+  if (!mark && S.po?.rate) return toast("PAUSE 상태에서 예약하세요: 시작할 프레임에 정지 (K / Space)", "err");
+  const n = mark ? S.marks.indexOf(mark) + 1 : 0;
+  const what = mark ? `마크 ${n}${mark.text ? ` "${mark.text}"` : ""} (${label(k)})` : `정지된 PLAYHEAD (${label(k)})`;
+  const tomorrow = new Date(at * 1000).getDate() !== new Date(serverNow() * 1000).getDate() ? " (내일)" : "";
+  if (!confirm(`${what}\n→ ${fmtClock(at)}${tomorrow} 에 재생 시작 (그 뒤 ON AIR)\n\n대기 중에는 조작이 잠깁니다. 예약할까요?`)) return;
+  try {
+    if (mark) { aim(k); still.show(k, true); }
+    S.cue = await api("cue", mark ? { at, mark_id: mark.id } : { at });
+    applyMode(S.mode);
+    $("#in-cue").blur();
+  } catch (e) { toast(`예약: ${e.message}`, "err"); }
+}
+async function cueReq(path, method) {
+  try {
+    const r = await fetch(`/api/v1/${path}`, { method });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  } catch (e) { toast(e.message, "err"); }
+}
+$("#btn-cue").onclick = () => armCue(null);
+$("#cb-cancel").onclick = () => { if (confirm("예약 송출을 해제할까요? (PAUSE 상태 유지)")) cueReq("cue", "DELETE"); };
+$("#cb-take").onclick = () => { if (confirm("예약 시각을 기다리지 않고 지금 재생을 시작할까요? (ON AIR)")) cueReq("cue/take", "POST"); };
+function renderCue() {
+  const bar = $("#cuebar"), now = serverNow(), c = S.cue;
+  if (c) {
+    const rem = c.at - now;
+    bar.hidden = false;
+    bar.className = rem <= 10 ? "soon" : "";
+    $("#cb-at").textContent = fmtClock(c.at);
+    $("#cb-rem").textContent = rem > 0 ? `−${fmtDur(rem * FPS)}` : "시작 중…";
+    const d = up() ? c.at - timeOfIdx(c.idx, off()) : null;
+    $("#cb-what").textContent = `${c.label || "PLAYHEAD"} · ${label(c.idx)} · 시작 시 지연 ${d != null ? fmtDur(d * FPS).slice(0, 8) : "?"}`;
+  } else if (S.fired && now < S.fired.air) {   // committed ~0.5 s ahead in the playout: count on to the frame
+    bar.hidden = false;
+    bar.className = "soon";
+    $("#cb-rem").textContent = `−${fmtDur((S.fired.air - now) * FPS)}`;
+  } else if (S.fired && now < S.fired.until) {
+    bar.hidden = false;
+    bar.className = "fired";
+    const err = (S.fired.air - S.fired.target) * 1000;
+    $("#cb-at").textContent = fmtClock(S.fired.target);
+    $("#cb-rem").textContent = "▶ 시작됨";
+    $("#cb-what").textContent = `${S.fired.label || "PLAYHEAD"} · 첫 프레임 ${fmtClock(S.fired.air)} (${err >= 0 ? "+" : ""}${err.toFixed(0)} ms) · ON AIR`;
+  } else bar.hidden = true;
+}
 maskTC($("#in-delay"));
 maskTC($("#in-time"));
+maskTC($("#in-cue"));
+$("#in-cue").onkeydown = e => { if (e.key === "Enter") $("#btn-cue").click(); };
 $("#in-delay").onkeydown = e => { if (e.key === "Enter") $("#btn-delay").click(); };
 $("#in-time").onkeydown = e => { if (e.key === "Enter") $("#btn-time").click(); };
 Logs.init();
@@ -744,6 +823,6 @@ addEventListener("keydown", e => {
   else if (c in NAV) jump(NAV[c]);
 });
 
-recPanel = RecPanel({ locked, lockedToast });
+recPanel = RecPanel({ locked: () => S.mode !== "search", lockedToast });   // recording stays usable while a cue waits
 connect();
 render();

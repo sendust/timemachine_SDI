@@ -28,6 +28,7 @@ Stream Deck(Bitfocus Companion), TouchOSC, ESP32 같은 외부 장치에서 TIME
 - 명령은 웹 페이지와 **같은 경로**로 처리된다.
   - **ON AIR 모드**에서는 웹과 똑같이 잠긴다. 거절된 명령에는 `/timemachine/error`(사유 문자열)가 보낸 쪽으로 간다.
   - ON AIR에서도 되는 것: `mode`, `mode/toggle`, `rec/start`, `rec/extend`, `rec/openend`, `status`, `subscribe`.
+  - 예약 송출 대기 중(`cue/state` = `ARMED`)에는 재생·이동·`mode onair`가 거절되고 `cue/cancel`, `cue/take`, 녹화, 마크 추가만 된다.
   - Main에서 `peer.mirror`가 켜져 있으면 Backup으로도 전달된다.
   - 로그에는 `(from osc:<ip>)`로 남는다. 예: `playout pause (from osc:10.0.0.21) -> ok`.
 - 숫자 인자는 `i`(int)와 `f`(float) 모두 받는다. `T`/`F`는 숫자로 보지 않는다.
@@ -64,6 +65,16 @@ Stream Deck(Bitfocus Companion), TouchOSC, ESP32 같은 외부 장치에서 TIME
 |---|---|---|
 | `/timemachine/mode` | `s` `onair` \| `search` | 모드 전환. ON AIR로 바꿀 때 정지 상태였으면 재생을 시작한다(웹과 같음) |
 | `/timemachine/mode/toggle` | | ON AIR ↔ SEARCH |
+
+### 예약 송출
+
+| 주소 | 인자 | 동작 |
+|---|---|---|
+| `/timemachine/cue/arm` | `s` `"HH:MM:SS[;ff]"` `[i]` 마크 번호 | 정지된 PLAYHEAD(또는 n번 마크 프레임으로 이동 후 정지)를 그 시각에 재생 시작한다. 지난 시각이면 내일. SEARCH 모드, 정지 상태에서만 |
+| `/timemachine/cue/cancel` | | 예약 해제(정지 상태 유지) |
+| `/timemachine/cue/take` | | 예약 시각을 기다리지 않고 지금 재생 + ON AIR |
+
+예약 시각이 되면 재생이 시작되고 모드가 ON AIR로 바뀐다(`/timemachine/mode` = `ONAIR`).
 
 ### 녹화
 
@@ -104,6 +115,9 @@ Stream Deck(Bitfocus Companion), TouchOSC, ESP32 같은 외부 장치에서 TIME
 | `/timemachine/rec` | `i` | 1 = 녹화 켜짐 |
 | `/timemachine/rec/remain` | `s` | 남은 시간 `"HH:MM:SS"`, `"OPEN"`(끝 없음), `""`(정지) |
 | `/timemachine/rec/end` | `s` | 끝 시각 `"HH:MM"`, 없으면 `""` |
+| `/timemachine/cue/state` | `s` | `ARMED`(예약 대기), `IDLE` |
+| `/timemachine/cue/at` | `s` | 예약 시각 `"HH:MM:SS"`, 없으면 `""` |
+| `/timemachine/cue/remain` | `s` | 남은 시간 `"HH:MM:SS"`, 없으면 `""` |
 | `/timemachine/error` | `s` | 거절 사유(명령을 보낸 쪽에만, 구독과 관계없이) |
 
 ## 5. Bitfocus Companion 설정 예
@@ -121,6 +135,7 @@ Stream Deck(Bitfocus Companion), TouchOSC, ESP32 같은 외부 장치에서 TIME
 | MARK | `/timemachine/mark` | 텍스트에 `/timemachine/marks` |
 | ON AIR | `/timemachine/mode/toggle` | `/timemachine/mode` = `ONAIR` 빨강 |
 | REC +10분 | `/timemachine/rec/extend` | 텍스트에 `/timemachine/rec/remain` |
+| 예약 TAKE | `/timemachine/cue/take` | `/timemachine/cue/state` = `ARMED` 노랑, 텍스트에 `/timemachine/cue/remain` |
 
 ## 6. 시험 방법
 

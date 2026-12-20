@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <unordered_map>
 
 namespace tmp {
@@ -255,6 +256,38 @@ Anchor Engine::anchor_for(int64_t o) {
 // commands
 // ---------------------------------------------------------------------------------------------
 std::string Engine::command(const std::string& verb, const std::string& arg, const std::string& arg2) {
+  if (verb == "play_at") {
+    double t = 0;
+    try { t = std::stod(arg); } catch (...) { return "bad argument"; }
+    double now = now_s();
+    if (t < now + 1.0) return "time is past (or less than 1 s ahead)";
+    if (t > now + 86400) return "more than 24 h ahead";
+    int64_t src;
+    {
+      std::lock_guard<std::mutex> lk(amu_);
+      if (pending_.active) return "a command is still pending";
+      const Anchor& a = anchors_.back();
+      if (a.rate != 0) return "not paused";
+      src = a.src;
+      arm_at_ = t;
+    }
+    arm_prefetch_ = 0;
+    logf("armed: play at %.3f (in %.1f s), paused src %lld", t, t - now, (long long)src);
+    save_state();
+    return "";
+  }
+  if (verb == "cancel_at") {
+    double t;
+    {
+      std::lock_guard<std::mutex> lk(amu_);
+      t = arm_at_;
+      arm_at_ = 0;
+    }
+    if (t == 0) return "not armed";
+    logf("armed play at %.3f cancelled", t);
+    save_state();
+    return "";
+  }
   static const char* verbs[] = {"delay", "live", "pause", "play", "toggle", "seek", "seek_idx", "step", "rel"};
   bool ok = false;
   for (auto v : verbs) ok |= verb == v;
@@ -274,8 +307,14 @@ std::string Engine::command(const std::string& verb, const std::string& arg, con
   }
   if (verb == "delay" && (p.value < cfg_.min_delay - 1e-6 || p.value > cfg_.max_delay))
     return "delay out of range";
-  std::lock_guard<std::mutex> lk(amu_);
-  pending_ = p;   // a newer command replaces one still waiting
+  double armed;
+  {
+    std::lock_guard<std::mutex> lk(amu_);
+    pending_ = p;   // a newer command replaces one still waiting
+    armed = arm_at_;
+    arm_at_ = 0;    // any transport command takes the playhead out of the scheduled start
+  }
+  if (armed) logf("armed play at %.3f cancelled by '%s'", armed, verb.c_str());
   return "";
 }
 
@@ -308,15 +347,20 @@ int64_t Engine::target_of(const Pending& p, int64_t o, const Anchor& cur, int& r
 // when its frame is already queued (it may be scheduled any moment). When it is NOT queued (a commit
 // right after the card took a frame, before the producer refilled: bursts of seeks hit this), the new
 // position starts AT next_sched_ instead: skipping it would leave that slot empty forever = underrun.
-void Engine::commit(int64_t src, int rate, double lock, const char* why) {
+int64_t Engine::commit(int64_t src, int rate, double lock, const char* why, int64_t o_at) {
   std::lock_guard<std::mutex> lq(qmu_);
   int64_t o_eff = next_sched_ + 1;
-  bool queued = false;
-  for (auto& it : queue_)
-    if (it.o == next_sched_) { queued = true; break; }
-  if (!queued) {
-    o_eff = next_sched_;
-    src -= rate;
+  bool later = o_at > o_eff;   // scheduled: frames before o_at keep the old anchor
+  if (later) {
+    o_eff = o_at;
+  } else {
+    bool queued = false;
+    for (auto& it : queue_)
+      if (it.o == next_sched_) { queued = true; break; }
+    if (!queued) {
+      o_eff = next_sched_;
+      src -= rate;
+    }
   }
   while (!queue_.empty() && queue_.back().o >= o_eff) {
     unref(queue_.back().pf);
@@ -327,12 +371,64 @@ void Engine::commit(int64_t src, int rate, double lock, const char* why) {
     anchors_.push_back({o_eff, src, rate, lock});
     if (anchors_.size() > 16) anchors_.erase(anchors_.begin());
   }
-  next_prep_ = o_eff;
+  if (!later || next_prep_ > o_eff) next_prep_ = o_eff;   // later: the frames up to o_at may not be queued yet
   aud_valid_ = false;
   drift_ema_ = 0;
   drift_frames_ = 0;
   drift_logged_ = 0;
   logf("commit %s: out %lld src %lld rate %d delay %.3f s", why, (long long)o_eff, (long long)src, rate, lock / FPS);
+  return o_eff;
+}
+
+// play_at: out frame o airs at t_of_out(o). Commit the paused position to PLAY at the frame nearest the
+// target, ARM_COMMIT frames before it is handed to the card (the queued paused frames from there on are
+// rebuilt as playing ones: all from the cache, the segment has been decoded while paused).
+void Engine::arm_tick() {
+  constexpr int64_t ARM_COMMIT = 15;   // ~0.5 s ahead
+  double at;
+  bool busy;
+  { std::lock_guard<std::mutex> lk(amu_); at = arm_at_; busy = pending_.active; }
+  if (at == 0 || busy) return;
+  double now = now_s();
+  int64_t o_next;
+  { std::lock_guard<std::mutex> lk(qmu_); o_next = next_sched_ + 1; }
+  double o_t;
+  { std::lock_guard<std::mutex> lk(cmu_); o_t = clk_o_ + (at - clk_now_) * FPS; }
+  int64_t o_T = llround(o_t);
+  Anchor cur;
+  { std::lock_guard<std::mutex> lk(amu_); cur = anchor_for(o_next); }
+  int64_t src0 = cur.src_at(o_next);
+  if (at - now < 5 && now - arm_prefetch_ > 1.0) {   // the frames after the paused one, and the next segment
+    arm_prefetch_ = now;
+    for (int64_t k : {src0, src0 + 6, src0 + 30, src0 + 60}) cache_.request(k, SegCache::NEXT);
+  }
+  if (o_T > o_next + ARM_COMMIT) return;
+  int64_t o_at = std::max(o_T, o_next);
+  Pending pp;
+  pp.verb = "play";
+  int rate;
+  double lock;
+  int64_t src = target_of(pp, o_at, cur, rate, lock);   // clamps to the delay limits
+  int ready = 0;
+  for (int i = 0; i < 6; i++) ready += cache_.get(src + i, false) != nullptr;
+  {
+    std::lock_guard<std::mutex> lk(amu_);
+    if (arm_at_ != at || pending_.active) return;   // cancelled or replaced meanwhile
+    arm_at_ = 0;
+  }
+  if (cur.rate != 0) logf("play_at: output was not paused (rate %d)", cur.rate);
+  if (src != src0) logf("play_at: paused src %lld out of the delay limits, starts at %lld", (long long)src0, (long long)src);
+  o_at = commit(src, 1, lock, "play_at", o_at);
+  double air = t_of_out(o_at);
+  {
+    std::lock_guard<std::mutex> lk(amu_);
+    fired_target_ = at;
+    fired_air_ = air;
+    fired_src_ = src;
+  }
+  logf("play_at fired: out %lld airs at %.3f, target %.3f, error %+.1f ms (%+.2f frames)%s, %d/6 frames ready",
+       (long long)o_at, air, at, (air - at) * 1000, (air - at) * FPS, o_T < o_next ? " LATE" : "", ready);
+  save_state();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -385,6 +481,8 @@ void Engine::producer() {
       }
       last_clock = now;
     }
+
+    arm_tick();
 
     // pending command: commit once its first segment is decoded (old position keeps playing)
     Pending p;
@@ -540,7 +638,10 @@ void Engine::save_state() {
   std::string tmp = cfg_.state + ".tmp";
   {
     std::ofstream f(tmp);
+    double at;
+    { std::lock_guard<std::mutex> lk(amu_); at = arm_at_; }
     f << "rate " << a.rate << "\n" << "delay " << a.lock_delay / FPS << "\n" << "src " << a.src << "\n";
+    if (at) f << "arm " << std::fixed << std::setprecision(3) << at << "\n";
   }
   rename(tmp.c_str(), cfg_.state.c_str());
 }
@@ -549,10 +650,12 @@ void Engine::restore_state() {
   int rate = 1;
   double delay = cfg_.start_delay;
   int64_t src = 0;
+  double arm = 0;
   std::ifstream f(cfg_.state);
   std::string k;
   while (f >> k) {
-    if (k == "rate") f >> rate;
+    if (k == "arm") f >> arm;
+    else if (k == "rate") f >> rate;
     else if (k == "delay") f >> delay;
     else if (k == "src") f >> src;
   }
@@ -574,6 +677,12 @@ void Engine::restore_state() {
   if (rate == 0 && src > 0 && index_.find(src, s)) {
     anchors_.push_back({o0, src, 0, live - double(src)});
     logf("restored: paused at %lld", (long long)src);
+    if (arm > now_s() + 1.0) {
+      arm_at_ = arm;
+      logf("restored: armed play at %.3f (in %.1f s)", arm, arm - now_s());
+    } else if (arm > 0) {
+      logf("armed play at %.3f passed while the playout was down: stays paused", arm);
+    }
   } else {
     int64_t sv = llround(live - delay * FPS);
     anchors_.push_back({o0, sv, 1, live - double(sv)});
@@ -603,6 +712,10 @@ Status Engine::status() {
       s.pending_rate = r;
       s.pending_verb = v;
     }
+    s.armed_at = arm_at_;
+    s.fired_target = fired_target_;
+    s.fired_air = fired_air_;
+    s.fired_src = fired_src_;
   }
   s.src = a.src_at(s.o_play);
   s.rate = a.rate;
