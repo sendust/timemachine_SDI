@@ -1,10 +1,120 @@
-# timemachine SDI
+# TIMEMACHINE — HD-SDI time-shift playout
 
-HD-SDI time-shift system: records the input SDI and outputs it again with a delay (1.5 s to 2 h).
-Operators can pause, seek and step at any time. Built for live broadcast; the output never stops.
+**English** | [한국어](README.ko.md)
 
-The design and test results are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-External control (Stream Deck / Companion) over OSC: [docs/OSC_PROTOCOL.md](docs/OSC_PROTOCOL.md).
+TIMEMACHINE records an HD-SDI input (1080i59.94, 8 audio channels) and plays it out again on another SDI port
+with any delay from **1.5 seconds to 3 hours**. While the program airs, the operator can pause, scrub, step
+frame by frame, jump to marks and go back to live. It was built for live broadcast, so stability comes first:
+the output never stops and never skips a frame.
+
+![TIMEMACHINE operator page, SEARCH mode](screenshot/%EC%BA%A1%EC%B3%90_20261219_093318.png)
+
+*The operator page in SEARCH mode. Top row: INPUT and PLAYHEAD previews with audio meters, ON AIR panel
+(state, delay, clock times). Middle: 3-hour timeline with marks, transport, SCENE strip. Right: recording
+panel and marks. Bottom: system bar.*
+
+## Highlights
+
+| | Feature | In one line |
+|---|---|---|
+| ⏰ | [**Scheduled playout**](#-frame-accurate-scheduled-playout) | Park on a frame, set a time: it starts on air at that exact frame time, then the page locks to ON AIR |
+| 📅 | [**Scheduled recording**](#-scheduled-recording) | Daily / weekday recording schedules, with extend, open end and per-run skip |
+| ✂ | [**Scene analysis**](#-scene-analysis-pick-the-first-frame) | Scene-change and audio-peak strip around the playhead: jump to the first frame of a shot with one key |
+| 🎛 | [**Stream Deck via OSC**](#-stream-deck-and-other-hardware-via-osc) | Every operator action and live feedback over OSC: Companion, TouchOSC, ESP32 |
+
+### ⏰ Frame-accurate scheduled playout
+
+![Scheduled playout armed: countdown bar, cue frame paused, controls locked](docs/img/scheduled_playout.png)
+
+- **How to use**: in SEARCH, pause on the start frame (or press ⏰ on a mark), type the time in **예약**
+  (digits only: `140000` → 14:00:00, `14000015` → 14:00:00;15) and press **⏰ 예약 송출**.
+- **While waiting**: the yellow bar counts down, turning red in the last 10 s. Every control is locked except
+  **TAKE NOW** (start now) and **CANCEL** (stay paused). Recording stays usable.
+- **At the time**: tm-playout itself switches the paused frame to PLAY on the output frame that airs at that
+  moment, using the DeckLink card's own clock. The web server is not in that path; if it is down, the start still
+  happens. The page then switches to ON AIR and shows the first frame's air time and its error.
+- **Accuracy**: measured on the card's clock map, 12 test starts landed within ±16 ms (under half a frame) of the
+  target, with no underrun or filler. Keep the server's clock NTP-synced.
+- **Safety**: refused unless paused, between 3 s and 24 h ahead, and the frame will still be recorded at that
+  time (the delay then is under `max_delay` / `retention_hours`, minus 1 minute). It survives a restart of
+  tm-playout or tm-api; a time that passed while tm-playout was down is never played late. Mirrored to the Backup.
+- Also from Stream Deck: `/timemachine/cue/arm "14:00:00" [mark n]`, `/cue/take`, `/cue/cancel`, with
+  `/cue/state` and `/cue/remain` feedback.
+
+### 📅 Scheduled recording
+
+![Recording schedules: weekday chips, start time, length, upcoming runs with skip](docs/img/scheduled_record.png)
+
+- **Manual**: **● START** records for 2 h (`recorder.default_minutes`), **+10분** extends, **OPEN END** removes the
+  end time. The remaining time blinks red in the last 5 minutes.
+- **⏰ 예약** opens the schedule editor: name, every day or chosen weekdays, start time (server time), length.
+- **Upcoming runs** are listed; any single run can be skipped and restored. If a run starts while recording, only
+  the end time moves. **■ STOP** during a scheduled run cancels that run only.
+- tm-recorder reads `data/schedules.json` on its own, so schedules run even with the web server down.
+- **Disk-aware**: the system bar shows free space as recording hours. Below `keep_free_gb` the oldest recordings
+  are deleted first, never what the playout still has to play.
+
+### ✂ Scene analysis: pick the first frame
+
+![SCENE strip: per-frame scene-change score with numbered cuts, audio peak band below](docs/img/scene_strip.png)
+
+- Press **`/`** (or ✂ SCENE): the server analyses ±N seconds around the playhead (5 s by default, up to 30 s;
+  about a second for ±5 s) and draws one column per frame.
+  - **Top band**: scene-change score. Every frame above the yellow threshold is a cut, numbered 1–9.
+  - **Bottom band**: audio peak (green / yellow / red).
+- **Jump to a cut**: **1–9** goes to that cut's first frame and pauses there. **Shift+1–9** goes to the frame
+  just before it (the last frame of the previous shot). **Ctrl+←/→** steps to the previous / next cut. A click on
+  the strip snaps to a nearby cut.
+- **Frame-exact**: frames are counted the way the playout counts them, and the 1080i source is scored on the
+  field that airs first. So the cut frame is exactly where the new shot starts on air: the operator pauses on
+  it and arms a scheduled start, or marks it.
+- The threshold slider redraws without analysing again.
+
+### 🎛 Stream Deck (and other hardware) via OSC
+
+<img src="docs/img/streamdeck.svg" alt="Example Stream Deck page: play, live, jumps, ON AIR, frame step, marks, cue arm / take / cancel, recording" width="520">
+
+- tm-api speaks OSC over UDP (commands on 8401, feedback to the sender on 8402). With Bitfocus Companion a
+  Stream Deck becomes a full control surface. TouchOSC, an ESP32 or any OSC tool works the same way.
+- **Same rules as the web page**: the ON AIR lock, the cue lock, Backup mirroring and the audit log
+  (`… (from osc:<ip>)`).
+- **Live feedback** on the keys: play state (PLAY / PAUSE / 준비 중), delay, mode, output health, cue countdown,
+  recording state and remaining time.
+- Full address list and a Companion setup: [docs/OSC_PROTOCOL.md](docs/OSC_PROTOCOL.md).
+
+### And also
+
+- **1.5 s minimum delay**: the segment still being written is read frame by frame (live-edge reader), and
+  recordings are I-frame only (`intra`).
+- **The output never stops**: the card's clock drives it. A missing frame repeats the last picture; it never
+  skips. Clock drift is shown, and it is never corrected by dropping frames.
+- **ON AIR lock on the server**: in ON AIR every control is refused by the server, not just greyed out in the
+  page, so a second browser or a Stream Deck cannot move the air either.
+- **Instant scrubbing**: while dragging, the PLAYHEAD pane shows server-side stills (I-frames). The output moves
+  once, on release.
+- **Main / Backup**: two identical systems; Main can mirror every operator command to Backup.
+- **Logs in the page**: filter all three services; the **playout 요약** button summarises the last 1–3 hours
+  (underruns, fillers, drift, restarts, notable events).
+
+![playout summary of the last 3 hours](docs/img/log_summary.png)
+
+![ON AIR mode: controls locked, red frame and bar](screenshot/%EC%BA%A1%EC%B3%90_20261219_093329.png)
+
+*ON AIR mode: everything is locked except the mode switch and the recording keep-going buttons.*
+
+## How it works
+
+```
+SDI in (Duo 1) ─► tm-recorder (ffmpeg) ─► 1 s MPEG-TS segments + index ─► tm-playout (C++) ─► SDI out (Duo 2)
+                       │                    /mnt/raid0_old/timeshift            ▲    │
+                       └► INPUT preview (MediaMTX)                               │    └► PLAYHEAD preview (shared memory)
+                                                       tm-api (FastAPI :8400, OSC :8401) ─┘ unix sockets
+                                                       web page · Stream Deck · Backup mirror
+```
+
+- Three independent services. If tm-api stops, recording and output go on; if the web page closes, nothing
+  changes on air.
+- The design, timing and measurements are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Layout
 
@@ -64,14 +174,8 @@ Web UI: `http://<host>:8400/`. Previews need MediaMTX (RTSP :8554, WebRTC :8889)
 - **Clock drift**: the output never skips frames. Without genlock (REF FREE) the delay follows the output card's
   clock (now ~1 frame / 41 min longer); LIVE or any command re-locks it. Bottom stats show `drift` (frames) and
   `repeat` (frames repeated only if the delay would fall below `min_delay`). Genlock the output to stop the drift.
-- **Scheduled start (예약 송출)**: in SEARCH, pause on the start frame (or use a mark's ⏰), type the time in
-  **예약** (`140000` → 14:00:00, `14000015` → 14:00:00;15; a time already past = tomorrow) and press
-  **⏰ 예약 송출**. The yellow bar counts down (red in the last 10 s); everything is locked meanwhile except
-  **TAKE NOW** (start now) and **CANCEL** (stay paused). tm-playout itself starts the frame on the out frame that
-  airs at that time (measured within ±0.5 frame of the system clock: keep NTP synced) and tm-api then switches to
-  ON AIR. Refused unless paused, 3 s .. 24 h ahead, and the delay at the start is under the limit
-  (`max_delay` / `retention_hours`) minus 1 minute. Survives a tm-playout or tm-api restart (state file /
-  `data/ui.json`); a time that passed while tm-playout was down is not played late. Mirrored to the Backup.
+- **Scheduled start (예약 송출)**: see [Highlights](#-frame-accurate-scheduled-playout). A time already past
+  today means tomorrow. State is kept in `data/playout.state` (`arm`) and `data/ui.json` (`cue`).
 - **"준비 중"** (blue): a command waits for its frames (up to 1.5 s); it shows the state that follows (PLAY / PAUSE).
 - **Recording**: START records for `recorder.default_minutes` (120), +10 min extends, OPEN END removes the end;
   the remaining time blinks red in the last 5 minutes. **⏰ 예약**: daily / weekday schedules; STOP during a
@@ -101,6 +205,7 @@ What the services log besides commands and errors:
 | tm-playout | status JSON | every 5 s |
 | tm-playout | `output: N late, M dropped frame(s) …` | in a second where the card reported late / dropped frames |
 | tm-playout | `drift: delay +N frames …`, `filler …`, `underrun …`, `commit …` | as they happen |
+| tm-playout | `play_at fired: … error ±N ms` | when a scheduled start fires |
 | tm-playout | `index: cannot read …` | the first 3 per session, then one count line per index pass |
 | tm-recorder | `health: session …, N segment(s) in 300 s (expected 300), input ok, …` | every 5 min (WARNING if the count is off by > 2 % or no signal) |
 | tm-recorder | `retention: deleted N segment(s) … in the last 10 min` | every 10 min (space-rule deletions at once) |

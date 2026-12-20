@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 400" width="620" height="400" font-family="DejaVu Sans, Arial, sans-serif">
+  <!-- Example Stream Deck (15 keys) page driven by Bitfocus Companion over OSC (docs/OSC_PROTOCOL.md).
+       Each key: command it sends (small, bottom) and the feedback that colours it. -->
+  <defs>
+    <style>
+      .k { rx: 12; stroke: #2a2f36; stroke-width: 2; }
+      .t { fill: #fff; font-size: 17px; font-weight: 700; text-anchor: middle; }
+      .s { fill: #ffffffcc; font-size: 12.5px; text-anchor: middle; font-family: DejaVu Sans Mono, monospace; }
+      .c { fill: #ffffff80; font-size: 9.5px; text-anchor: middle; font-family: DejaVu Sans Mono, monospace; }
+    </style>
+  </defs>
+  <rect width="620" height="400" rx="26" fill="#15181c"/>
+  <rect x="10" y="10" width="600" height="380" rx="20" fill="#0c0e10"/>
+
+  <!-- row 1 -->
+  <g transform="translate(30,30)"><rect class="k" width="100" height="100" fill="#1f7a34"/><text class="t" x="50" y="44">▶ PLAY</text><text class="s" x="50" y="66">state=PLAY</text><text class="c" x="50" y="88">/toggle</text></g>
+  <g transform="translate(145,30)"><rect class="k" width="100" height="100" fill="#8b1e1e"/><text class="t" x="50" y="44">LIVE</text><text class="s" x="50" y="66">00:00:01.16</text><text class="c" x="50" y="88">/live</text></g>
+  <g transform="translate(260,30)"><rect class="k" width="100" height="100" fill="#26303c"/><text class="t" x="50" y="44">−10 s</text><text class="s" x="50" y="66">I-frame</text><text class="c" x="50" y="88">/jump -10</text></g>
+  <g transform="translate(375,30)"><rect class="k" width="100" height="100" fill="#26303c"/><text class="t" x="50" y="44">+10 s</text><text class="s" x="50" y="66">I-frame</text><text class="c" x="50" y="88">/jump 10</text></g>
+  <g transform="translate(490,30)"><rect class="k" width="100" height="100" fill="#c21f1f"/><text class="t" x="50" y="44">ON AIR</text><text class="s" x="50" y="66">mode=ONAIR</text><text class="c" x="50" y="88">/mode/toggle</text></g>
+
+  <!-- row 2 -->
+  <g transform="translate(30,145)"><rect class="k" width="100" height="100" fill="#26303c"/><text class="t" x="50" y="44">◁ 1f</text><text class="s" x="50" y="66">pause</text><text class="c" x="50" y="88">/step -1</text></g>
+  <g transform="translate(145,145)"><rect class="k" width="100" height="100" fill="#26303c"/><text class="t" x="50" y="44">1f ▷</text><text class="s" x="50" y="66">pause</text><text class="c" x="50" y="88">/step 1</text></g>
+  <g transform="translate(260,145)"><rect class="k" width="100" height="100" fill="#1b4f72"/><text class="t" x="50" y="44">MARK</text><text class="s" x="50" y="66">marks 3</text><text class="c" x="50" y="88">/mark</text></g>
+  <g transform="translate(375,145)"><rect class="k" width="100" height="100" fill="#1b4f72"/><text class="t" x="50" y="44">MARK 1</text><text class="s" x="50" y="66">go</text><text class="c" x="50" y="88">/mark/go 1</text></g>
+  <g transform="translate(490,145)"><rect class="k" width="100" height="100" fill="#1b4f72"/><text class="t" x="50" y="44">MARK 2</text><text class="s" x="50" y="66">go</text><text class="c" x="50" y="88">/mark/go 2</text></g>
+
+  <!-- row 3 -->
+  <g transform="translate(30,260)"><rect class="k" width="100" height="100" fill="#a68a00"/><text class="t" x="50" y="40" style="fill:#111">⏰ 14:00</text><text class="s" x="50" y="62" style="fill:#111">−00:03:45</text><text class="c" x="50" y="88" style="fill:#111a">/cue/arm</text></g>
+  <g transform="translate(145,260)"><rect class="k" width="100" height="100" fill="#8b1e1e"/><text class="t" x="50" y="44">TAKE</text><text class="s" x="50" y="66">cue ARMED</text><text class="c" x="50" y="88">/cue/take</text></g>
+  <g transform="translate(260,260)"><rect class="k" width="100" height="100" fill="#26303c"/><text class="t" x="50" y="44">CANCEL</text><text class="s" x="50" y="66">cue</text><text class="c" x="50" y="88">/cue/cancel</text></g>
+  <g transform="translate(375,260)"><rect class="k" width="100" height="100" fill="#9b1c1c"/><text class="t" x="50" y="44">● REC</text><text class="s" x="50" y="66">01:52:10</text><text class="c" x="50" y="88">/rec/start</text></g>
+  <g transform="translate(490,260)"><rect class="k" width="100" height="100" fill="#26303c"/><text class="t" x="50" y="44">+10 min</text><text class="s" x="50" y="66">end 14:20</text><text class="c" x="50" y="88">/rec/extend</text></g>
+</svg>
