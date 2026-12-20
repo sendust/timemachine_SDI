@@ -178,15 +178,25 @@ void SegIndex::add_segment(Session& s, const std::string& name, double t1, doubl
   } else {
     int64_t rel = (raw - s.first_pts) % WRAP33;
     if (rel < 0) rel += WRAP33;
+    // the pts wraps every 2^33 ticks (26.5 h) of a session: take the wrap count from the csv time, which
+    // does not wrap (its constant c is under a second). Without this a session older than 26.5 h was
+    // "recalibrated" 26.5 h back at the first check after the wrap and the whole index after it moved
+    // there with it (2026-12-20 16:28: head TC +26.5 h, every tail segment unconfirmed).
+    rel += llround((t1 * 90000.0 - double(rel)) / double(WRAP33)) * WRAP33;
     int64_t probed = s.base + llround(double(rel) / TS_PER_FRAME);
     // calibrate the csv constant from a line after the first (as without playout_pts0): line 1's time
     // is 0 by definition and calibrating on it put later lines 1 frame off the files (tail mismatches)
     if (!s.have_c && probe && t1 >= 0.5) { s.c = t1 - double(rel) / 90000.0; s.have_c = true; }
     seg.first = s.have_c ? s.base + llround((t1 - s.c) * FPS) : probed;
-    if (probe && probed != seg.first && rel < WRAP33 - 90000 * 60) {
-      logf("index: %s csv says %lld, file says %lld: recalibrating", path.c_str(), (long long)seg.first, (long long)probed);
-      s.c = t1 - double(rel) / 90000.0;
-      seg.first = probed;
+    if (probe && probed != seg.first) {
+      if (std::llabs(probed - seg.first) < llround(600 * FPS)) {
+        logf("index: %s csv says %lld, file says %lld: recalibrating", path.c_str(), (long long)seg.first, (long long)probed);
+        s.c = t1 - double(rel) / 90000.0;
+        seg.first = probed;
+      } else {   // not a small csv offset: never move the index by that much on one file's word
+        logf("index: %s csv says %lld, file says %lld: %.0f s apart, kept the csv", path.c_str(), (long long)seg.first,
+             (long long)probed, double(probed - seg.first) / FPS);
+      }
     }
     seg.n = int(llround((t2 - t1) * FPS));
   }
