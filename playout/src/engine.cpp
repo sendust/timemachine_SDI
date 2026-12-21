@@ -451,6 +451,17 @@ bool Engine::fill_audio(int64_t src, int64_t o, std::vector<int32_t>& out, bool&
       if (!d || d->audio.empty()) break;
     }
     int64_t off = s - d->abase;
+    // a segment's audio starts up to ~1 packet (33 ms) before its first frame, so the last samples
+    // under a segment's final frames sit in the NEXT segment's buffer (and the reverse at the start).
+    // Looking only in the frame's own segment muted every segment boundary: 10..65 ms of silence once
+    // a second on air (2026-12-21).
+    if (off >= d->asamples() && d->asamples() > 0) {
+      auto nx = cache_.get(d->first + (d->total > 0 ? d->total : d->n.load(std::memory_order_acquire)), false);
+      if (nx && nx != d && !nx->audio.empty()) { d = nx; off = s - d->abase; }
+    } else if (off < 0) {
+      auto pv = cache_.get(d->first - 1, false);
+      if (pv && pv != d && !pv->audio.empty()) { d = pv; off = s - d->abase; }
+    }
     if (off < 0 || off >= d->asamples()) break;
     int take = int(std::min<int64_t>(n - got, d->asamples() - off));
     memcpy(out.data() + size_t(got) * CH, d->audio.data() + size_t(off) * CH, size_t(take) * CH * 4);
