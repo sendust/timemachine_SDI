@@ -1,7 +1,7 @@
 """PGM preview from the playout itself: reads the shared-memory ring tm-playout writes
 (playout/src/pgmshm.h, --preview-shm) and feeds raw video + audio to the preview encoder.
 
-The playout puts in every frame it hands to the card (640x360 UYVY, top field, plus its 8ch audio), so the
+The playout puts in every frame it hands to the card (960x540 UYVY = the top field at half width, plus its 8ch audio), so the
 preview shows exactly what airs: holds, pauses, steps. It replaces the SDI loopback (Duo (3)).
 
 Runs in a thread (blocking pipe writes). Never touches the playout: a missing or restarted playout only
@@ -92,12 +92,27 @@ class Ring:
         return (w, h, ch), out
 
 
+def ring_geometry(path: str, default=(960, 540)) -> tuple[int, int]:
+    """Picture size the playout writes into the ring (its header), so the encoder input matches it
+    whichever of the two was restarted first; the default while no ring exists yet."""
+    r = Ring(path)
+    try:
+        if r._open():
+            hd = r._header()
+            if hd and hd[0] > 0 and hd[1] > 0:
+                return hd[0], hd[1]
+    finally:
+        if r.m is not None:
+            r.m.close()
+    return default
+
+
 class Feeder(threading.Thread):
     """Copies ring frames into two pipes (raw video, raw audio) for ffmpeg, at the playout's pace.
     No frames for 0.5 s (playout down / restarting): repeats the last picture with silence at 29.97, so
     the encoder and the WebRTC viewers keep going."""
 
-    def __init__(self, path: str, vfd: int, afd: int, w=640, h=360, ch=8):
+    def __init__(self, path: str, vfd: int, afd: int, w=960, h=540, ch=8):
         super().__init__(daemon=True, name="pgmtap")
         self.ring = Ring(path)
         self.vfd, self.afd = vfd, afd

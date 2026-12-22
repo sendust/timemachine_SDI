@@ -71,11 +71,18 @@ void PgmShm::write(const uint8_t* f, const int32_t* audio, int samples, int64_t 
   if (!f) {
     for (size_t i = 0; i < size_t(PV_W) * PV_H * 2; i += 4) { v[i] = 0x80; v[i + 1] = 0x10; v[i + 2] = 0x80; v[i + 3] = 0x10; }
   } else {
-    // top field only (even lines), nearest neighbour: 1920x540 -> 640x360. Out pixel pair m <- source pair 3m
+    // top field only (even lines = 540, no vertical scaling), 1920 -> 960 by averaging pixel pairs:
+    // out pair m (U Y0 V Y1) <- source pairs 2m, 2m+1: U, V = chroma average, Y0/Y1 = luma pair averages
+    static_assert(PV_W * 2 == W && PV_H * 2 == H, "preview = top field at half width");
     for (int y = 0; y < PV_H; y++) {
-      const uint32_t* sr = reinterpret_cast<const uint32_t*>(f + size_t(2 * ((y * 3) / 2)) * ROW);
-      uint32_t* dr = reinterpret_cast<uint32_t*>(v + size_t(y) * PV_W * 2);
-      for (int m = 0; m < PV_W / 2; m++) dr[m] = sr[3 * m];
+      const uint8_t* sr = f + size_t(2 * y) * ROW;
+      uint8_t* dr = v + size_t(y) * PV_W * 2;
+      for (int m = 0; m < PV_W / 2; m++, sr += 8, dr += 4) {
+        dr[0] = uint8_t((sr[0] + sr[4] + 1) >> 1);   // U
+        dr[1] = uint8_t((sr[1] + sr[3] + 1) >> 1);   // Y
+        dr[2] = uint8_t((sr[2] + sr[6] + 1) >> 1);   // V
+        dr[3] = uint8_t((sr[5] + sr[7] + 1) >> 1);   // Y
+      }
     }
   }
   int32_t* a = reinterpret_cast<int32_t*>(v + size_t(PV_W) * PV_H * 2);

@@ -19,7 +19,7 @@
 
 namespace tmp {
 
-constexpr int PV_W = 640, PV_H = 360, PV_SLOTS = 16, PV_MAXS = 1602;
+constexpr int PV_W = 960, PV_H = 540, PV_SLOTS = 16, PV_MAXS = 1602;
 
 class PgmShm {
  public:

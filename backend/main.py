@@ -89,7 +89,9 @@ def guard_cue():
 # ---- PGM preview -> MediaMTX ---------------------------------------------------------------------------
 # source "playout": the frames tm-playout hands to the card (shared memory, backend/pgmtap.py);
 # source "decklink": SDI loopback into channels.monitor_input. Either way the air path never waits on it.
-PREVIEW_ENC = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "30", "-b:v", "1M",
+# 960x540 (the top field at half width) at 4 Mb/s: 640x360 at 1 Mb/s was too soft to judge the picture
+PREVIEW_ENC = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "30",
+               "-b:v", "4M", "-maxrate", "5M", "-bufsize", "4M",
                "-c:a", "libopus", "-b:a", "96k"]
 
 
@@ -105,20 +107,21 @@ async def monitor_loop():
     while True:
         feeder, fds = None, []
         if src == "playout":
+            pw, ph = pgmtap.ring_geometry(CFG["playout"]["preview_shm"])
             vr, vw = os.pipe()
             ar, aw = os.pipe()
             fds = [vr, ar]
             args = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
-                    "-f", "rawvideo", "-pix_fmt", "uyvy422", "-s", "640x360", "-framerate", "30000/1001",
+                    "-f", "rawvideo", "-pix_fmt", "uyvy422", "-s", f"{pw}x{ph}", "-framerate", "30000/1001",
                     "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-i", f"pipe:{vr}",
                     "-f", "s32le", "-ar", "48000", "-ch_layout", "7.1", "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-i", f"pipe:{ar}",
                     "-filter_complex", "[0:v]format=yuv420p,setfield=prog[v];[1:a]pan=stereo|c0=c0|c1=c1[a]",
                     "-map", "[v]", "-map", "[a]", *PREVIEW_ENC, *out]
-            what = f"playout {CFG['playout']['preview_shm']}"
+            what = f"playout {CFG['playout']['preview_shm']} {pw}x{ph}"
         else:
             args = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                     "-f", "decklink", "-format_code", "Hi59", "-channels", "8", "-i", dev,
-                    "-filter_complex", "[0:v]field=type=top,scale=640:360,format=yuv420p[v];[0:a]pan=stereo|c0=c0|c1=c1[a]",
+                    "-filter_complex", "[0:v]field=type=top,scale=960:540,format=yuv420p[v];[0:a]pan=stereo|c0=c0|c1=c1[a]",
                     "-map", "[v]", "-map", "[a]", *PREVIEW_ENC, *out]
             what = dev
         t = time.time()
@@ -127,7 +130,7 @@ async def monitor_loop():
         if src == "playout":
             os.close(vr)
             os.close(ar)
-            feeder = pgmtap.Feeder(CFG["playout"]["preview_shm"], vw, aw)
+            feeder = pgmtap.Feeder(CFG["playout"]["preview_shm"], vw, aw, pw, ph)
             feeder.start()
         S.monitor["running"] = True
         log.info("PGM preview: %s -> %s", what, pv["pgm_path"])
