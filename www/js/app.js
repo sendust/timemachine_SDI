@@ -241,6 +241,53 @@ function previewSplit() {
   bar.addEventListener("pointerup", end);
   bar.addEventListener("lostpointercapture", end);
   bar.addEventListener("dblclick", () => { r = 0.5; set(r); store.set("tm.pv.split", "0.5"); });
+
+  // right edge of the PLAYHEAD pane: sets the right column's width (--side-w). The INPUT pane keeps its
+  // pixel width, so only PLAYHEAD grows or shrinks; both stay 16:9 (height follows the width).
+  const rb = $("#pv-split-r"), main = box.closest("main");
+  const DEF = 380, SMIN = 290, SMAX = 640;
+  const setSide = w => main.style.setProperty("--side-w", `${Math.round(w)}px`);
+  let side = parseFloat(store.get("tm.pv.side", String(DEF)));
+  if (!(side >= SMIN && side <= SMAX)) side = DEF;
+  setSide(side);
+  const keepInput = (inW) => {   // after the box width changed: same INPUT width, PLAYHEAD takes the rest
+    const w = box.clientWidth - bar.offsetWidth;
+    if (w > 0) { r = clamp(inW / w); set(r); }
+  };
+  let inW0 = 0;
+  rb.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    rb.setPointerCapture(e.pointerId);
+    rb.classList.add("drag");
+    document.body.classList.add("pv-dragging");
+    inW0 = a.getBoundingClientRect().width;
+  });
+  rb.addEventListener("pointermove", e => {
+    if (!rb.hasPointerCapture(e.pointerId)) return;
+    const mr = main.getBoundingClientRect(), cs = getComputedStyle(main);
+    const right = mr.right - parseFloat(cs.paddingRight), gap = parseFloat(cs.columnGap) || 10;
+    // the pointer = right edge of PLAYHEAD; keep both panes >= MIN px
+    const maxX = right - SMIN - gap, minX = box.getBoundingClientRect().left + inW0 + bar.offsetWidth + MIN;
+    const x = Math.min(maxX, Math.max(minX, e.clientX));
+    side = Math.min(SMAX, Math.max(SMIN, right - x - gap));
+    setSide(side);
+    keepInput(inW0);
+  });
+  const endR = () => {
+    if (!rb.classList.contains("drag")) return;
+    rb.classList.remove("drag");
+    document.body.classList.remove("pv-dragging");
+    store.set("tm.pv.side", String(Math.round(side)));
+    store.set("tm.pv.split", r.toFixed(3));
+  };
+  rb.addEventListener("pointerup", endR);
+  rb.addEventListener("lostpointercapture", endR);
+  rb.addEventListener("dblclick", () => {
+    const inW = a.getBoundingClientRect().width;
+    side = DEF; setSide(side); keepInput(inW);
+    store.set("tm.pv.side", String(DEF)); store.set("tm.pv.split", r.toFixed(3));
+  });
 }
 function drawSys() {
   const y = S.sys;
@@ -826,3 +873,19 @@ addEventListener("keydown", e => {
 recPanel = RecPanel({ locked: () => S.mode !== "search", lockedToast });   // recording stays usable while a cue waits
 connect();
 render();
+
+// ---- foldable right-column panels (per browser) ---------------------------------------------------
+for (const b of document.querySelectorAll("button.fold")) {
+  const sec = b.closest("section"), key = "tm.fold." + b.dataset.fold;
+  const set = (on) => {
+    sec.classList.toggle("folded", on);
+    b.textContent = on ? "▸" : "▾";
+    b.title = on ? "펼치기" : "접기 (중요 정보만 표시)";
+    try { localStorage.setItem(key, on ? "1" : ""); } catch {}
+  };
+  let on = false;
+  try { on = localStorage.getItem(key) === "1"; } catch {}
+  set(on);
+  b.onmousedown = (e) => e.preventDefault();   // keep keyboard shortcuts on the page
+  b.onclick = () => set(!sec.classList.contains("folded"));
+}

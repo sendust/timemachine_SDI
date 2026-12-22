@@ -30,7 +30,7 @@ header { display: flex; align-items: center; gap: 18px; padding: 8px 14px; backg
 @keyframes blink { 50% { opacity: .55; } }
 .clock { font: 20px var(--mono); }
 
-main { display: grid; grid-template-columns: 1fr 1fr 380px; gap: 10px; padding: 10px 14px 48px; align-items: start; }
+main { display: grid; grid-template-columns: 1fr 1fr var(--side-w, 380px); gap: 10px; padding: 10px 14px 48px; align-items: start; }
 .previews { grid-column: 1 / 3; grid-row: 1; display: flex; align-items: flex-start; min-width: 0; }
 .onair { grid-column: 3; grid-row: 1; align-self: stretch; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
 .recp { grid-column: 3; grid-row: 2; }
@@ -213,8 +213,9 @@ body.locked #lockbar { display: block; }
 
 @media (max-width: 1100px) {
   main { grid-template-columns: 1fr; }
-  .previews, .onair, .recp, .marks, .timeline, .transport, .scenes, .stats, #logp, .sysbar { grid-column: 1; grid-row: auto; }
+  .previews, .side, .timeline, .transport, .scenes, .stats, #logp, .sysbar { grid-column: 1; grid-row: auto; }
   .previews { flex-direction: column; gap: 10px; } .previews > .pv { flex: none !important; width: 100%; } .pv-split { display: none; }
+  main { grid-template-columns: 1fr !important; }
 }
 
 /* ---- scrub stills over the PLAYHEAD pane ---- */
@@ -341,3 +342,49 @@ button.rp-stop { font-weight: 700; }
 .pv-split:hover::after, .pv-split.drag::after { background: #4f8fd6; top: 8px; bottom: 8px; }
 body.pv-dragging, body.pv-dragging * { cursor: col-resize !important; user-select: none; }
 body.pv-dragging video { pointer-events: none; }
+
+/* ---- foldable right-column panels: folded = only what matters at a glance ---- */
+button.fold { background: none; border: 0; color: var(--dim); font-size: 13px; padding: 0 3px; min-width: 18px; cursor: pointer; line-height: 1; }
+button.fold:hover { color: var(--fg); background: none; }
+.onair { position: relative; }
+.onair > .fold { position: absolute; top: 3px; right: 3px; z-index: 1; }
+.rp-head .fold, .mk-bar .fold { margin-left: 0; }
+.onair.folded { align-self: start; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; padding: 6px 24px 6px 10px; }
+.onair.folded .state { font-size: 15px; padding: 3px 8px; }
+.onair.folded .state.prep .prep-t { font-size: 15px; }
+.onair.folded .big { margin: 0; display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; }
+.onair.folded .big label { display: inline; font-size: 10px; letter-spacing: .1em; }
+.onair.folded .big .num { font-size: 24px; }
+.onair.folded .row { display: none; }
+.onair.folded .row.src { display: flex; grid-column: 1 / -1; }
+.onair.folded .row .num { font-size: 13px; }
+.onair.folded .msg { grid-column: 1 / -1; margin: 0; min-height: 0; }
+.onair.folded .msg:empty { display: none; }
+.recp.folded .rp-btns, .recp.folded .rp-next { display: none; }
+.recp.folded .rp-rem { margin: 2px 0 0; }
+.recp.folded .rp-rem .num { font-size: 17px; }
+.marks.folded { align-self: start; }
+.marks.folded .mk-bar { margin-bottom: 0; }
+.marks.folded #mk-list, .marks.folded #mk-clear { display: none; }
+/* the three right-column panels stack in one column: a folded panel gives its height to MARK */
+.side { grid-column: 3; grid-row: 1 / 6; align-self: stretch; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.side > .onair, .side > .recp, .side > .marks { grid-column: auto; grid-row: auto; align-self: auto; }
+.side > .marks { flex: 1 1 auto; }
+.side > .marks.folded { flex: none; }
+.side #mk-list { max-height: none; flex: 1 1 0; min-height: 120px; }
+/* right edge of the PLAYHEAD pane: drag = previews wider, right-column panels narrower (--side-w on main).
+   The panels scale their big numbers to the column width (container query units). */
+.pv-split-r { margin-right: -10px; }   /* sits in the grid gap, so the panes keep their width */
+.side { container-type: inline-size; }
+.onair .big .num { font-size: clamp(22px, 10.5cqi, 40px); }
+.onair .state { font-size: clamp(17px, 7.4cqi, 28px); }
+.rp-rem .num { font-size: clamp(18px, 6.8cqi, 26px); }
+.onair.folded .big .num { font-size: clamp(17px, 6.3cqi, 24px); }
+/* narrow right column: one line per item, long text cut with … instead of wrapping */
+.side button, .side .rp-state, .side .row label, .side .row .num, .side .mk-t { white-space: nowrap; }
+.side .row { gap: 8px; }
+.side .row label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.side .mk-d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.side .rp-next, .side #rp-by, .side #rp-end { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.side .mk-bar, .side .rp-head { min-width: 0; }
+#mk-list { overflow-x: hidden; }

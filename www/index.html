@@ -36,12 +36,15 @@
     <div class="pv" id="pv-in"></div>
     <div class="pv-split" id="pv-split" title="드래그 = INPUT / PLAYHEAD 크기 비율 · 더블클릭 = 반반"></div>
     <div class="pv" id="pv-pgm"></div>
+    <div class="pv-split pv-split-r" id="pv-split-r" title="드래그 = PLAYHEAD 를 오른쪽으로 키우기 (오른쪽 판넬 폭이 줄어듦) · 더블클릭 = 기본 폭"></div>
   </section>
 
+  <div class="side">
   <section class="onair" id="onair">
+    <button class="fold" data-fold="onair"></button>
     <div class="state" id="st-rate">—</div>
     <div class="big"><label>DELAY</label><div id="st-delay" class="num">--:--:--.--</div></div>
-    <div class="row"><label>PLAYHEAD 소스</label><span id="st-src" class="num">--:--:--.--</span></div>
+    <div class="row src"><label>PLAYHEAD 소스</label><span id="st-src" class="num">--:--:--.--</span></div>
     <div class="row"><label>LIVE</label><span id="st-live" class="num">--:--:--.--</span></div>
     <div class="row"><label>기록 범위</label><span id="st-range" class="num">—</span></div>
     <div class="msg" id="st-msg"></div>
@@ -51,6 +54,7 @@
     <div class="rp-head">
       <b>REC</b><span id="rp-state" class="rp-state">—</span><span id="rp-by" class="dim"></span>
       <button class="sm" id="rp-sched" title="예약 녹화 (매일 / 요일)">⏰ 예약</button>
+      <button class="fold" data-fold="recp"></button>
     </div>
     <div class="rp-rem"><span id="rp-rem" class="num">--:--:--</span><span id="rp-end" class="dim"></span></div>
     <div class="rp-btns">
@@ -68,9 +72,11 @@
       <b>MARK</b><span id="mk-count" class="dim"></span>
       <button class="sm ctl" id="mk-add" title="현재 PLAYHEAD 위치에 마크 추가 (M)">+ MARK</button>
       <button class="sm ctl" id="mk-clear" title="마크 모두 삭제">모두 삭제</button>
+      <button class="fold" data-fold="marks"></button>
     </div>
     <div id="mk-list"><div class="dim mk-empty">마크 없음 · SEARCH 모드에서 M 또는 + MARK</div></div>
   </section>
+  </div>
 
   <section class="timeline">
     <div class="tl-bar">
